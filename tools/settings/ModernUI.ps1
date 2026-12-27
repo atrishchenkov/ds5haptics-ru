@@ -60,16 +60,16 @@ function Card([string]$Page, [int]$Height) {
     return $card
 }
 function Add-Number([string]$Page, [string]$Key, [string]$Title, [string]$Help, [decimal]$Min, [decimal]$Max, [decimal]$Step, [int]$Decimals, [string]$Default, [int]$Factor, [decimal]$DisplayScale = 1) {
-    $card = Card $Page 112
+    $card = Card $Page 130
     $null = Label $card $Title 18 13 450 25 10 $script:ink $true
-    $null = Label $card $Help 19 40 565 22 9 $script:muted
+    $null = Label $card $Help 19 40 595 38 9 $script:muted
     $box = New-Object Windows.Forms.NumericUpDown
     $box.Minimum = $Min; $box.Maximum = $Max; $box.Increment = $Step; $box.DecimalPlaces = $Decimals
     $n = [decimal]::Parse((Get-GeneralValue $script:text $Key $Default), [Globalization.CultureInfo]::InvariantCulture) * $DisplayScale
-    $box.Value = [Math]::Max($Min, [Math]::Min($Max, $n)); $box.SetBounds(526, 69, 90, 25); $box.BackColor = [Drawing.Color]::FromArgb(248, 249, 253)
+    $box.Value = [Math]::Max($Min, [Math]::Min($Max, $n)); $box.SetBounds(526, 87, 90, 25); $box.BackColor = [Drawing.Color]::FromArgb(248, 249, 253)
     $card.Controls.Add($box); $script:controls[$Key] = $box
     $slider = New-Object Windows.Forms.TrackBar
-    $slider.SetBounds(15, 65, 495, 36); $slider.Minimum = [int]($Min * $Factor); $slider.Maximum = [int]($Max * $Factor)
+    $slider.SetBounds(15, 83, 495, 36); $slider.Minimum = [int]($Min * $Factor); $slider.Maximum = [int]($Max * $Factor)
     $slider.TickStyle = 'None'; $slider.SmallChange = [Math]::Max(1, [int]($Step * $Factor)); $slider.LargeChange = [Math]::Max(1, [int](10 * $Step * $Factor))
     $slider.Value = [int]($box.Value * $Factor); $slider.BackColor = $script:white
     $slider.Tag = @{ Box = $box; Factor = $Factor }; $box.Tag = @{ Slider = $slider; Factor = $Factor; DisplayScale = $DisplayScale }
@@ -78,37 +78,37 @@ function Add-Number([string]$Page, [string]$Key, [string]$Title, [string]$Help, 
     $card.Controls.Add($slider)
 }
 function Add-Check([string]$Page, [string]$Key, [string]$Title, [string]$Help, [string]$Default) {
-    $card = Card $Page 75
+    $card = Card $Page 91
     $box = New-Object Windows.Forms.CheckBox
     $box.Text = $Title; $box.SetBounds(18, 12, 585, 25); $box.ForeColor = $script:ink
     $box.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
     $box.Checked = (Get-GeneralValue $script:text $Key $Default) -in @('yes','true','1','si','sí')
     $card.Controls.Add($box); $script:controls[$Key] = $box
-    $null = Label $card $Help 38 40 570 22 9 $script:muted
+    $null = Label $card $Help 38 40 570 40 9 $script:muted
 }
 Add-Number 'Основное' 'light_brightness' 'Яркость подсветки, %' '0 — выключена; 100 — полная яркость.' 0 100 1 0 '100' 1
-Add-Number 'Основное' 'haptics' 'Сила вибрации, %' '100% — как в игре; 90% — немного слабее; 0% — без эффектов.' 0 1000 1 0 '1' 1 100
+Add-Number 'Основное' 'haptics' 'Сила дополнительных эффектов вибрации, %' "100% — обычная сила; 90% — немного слабее; 0% — без эффектов.`nОбычная вибрация в режиме Xbox или PS4 может остаться." 0 1000 1 0 '1' 1 100
 Add-Number 'Основное' 'low_battery' 'Предупреждать при заряде, %' 'Например, 15 — предупреждать при 15% и ниже. 0 — отключить.' 0 95 1 0 '15' 1
 Add-Check 'Основное' 'battery_saver' 'Экономить заряд во время тишины' 'Не отправлять данные звука и вибрации, пока они отсутствуют.' 'yes'
-Add-Check 'Игры и звук' 'auto_xbox' 'Автоматически включать режим Xbox или PS4' 'Если игра не использует DualSense, но использует Xbox-геймпад.' 'yes'
+Add-Check 'Игры и звук' 'auto_xbox' 'Автоматически менять режим для игры' "Если игра поддерживает геймпады, но не использует DualSense,`nвыбирается Xbox или PS4. Иногда игру нужно перезапустить." 'yes'
 Add-Number 'Игры и звук' 'auto_wait' 'Время до автоматической смены режима, сек.' 'Засчитывается только время использования геймпада в игре.' 5 600 5 0 '50' 1
 Add-Check 'Игры и звук' 'simulated_haptics' 'Добавлять вибрацию от звуков игры' 'В режимах Xbox и PS4 дополняет обычную вибрацию игры.' 'yes'
-Add-Number 'Игры и звук' 'sensitivity' 'Частота сильной вибрации от звука' 'В Xbox и PS4: 1 — только громкие звуки, 10 — почти все.' 1 10 1 0 '5' 1
-Add-Number 'Игры и звук' 'speaker' 'Громкость динамика геймпада, %' '100% — как в игре; 200% — вдвое громче; 0% — без звука.' 0 1000 1 0 '1' 1 100
+Add-Number 'Игры и звук' 'sensitivity' 'Как часто звук вызывает сильную вибрацию' "Только в режиме Xbox или PS4 при включённой вибрации от звука.`n1 — только громкие звуки; 10 — почти любые звуки." 1 10 1 0 '5' 1
+Add-Number 'Игры и звук' 'speaker' 'Громкость звука игры в динамике, %' "100% — громкость игры; 200% — усиление вдвое; 0% — без звука игры.`nГолосовые подсказки настраиваются отдельно ниже." 0 1000 1 0 '1' 1 100
 Add-Check 'Игры и звук' 'max_controller_volume' 'Не снижать громкость по команде игры' 'Использовать максимальный уровень, даже если игра его уменьшает.' 'no'
 Add-Check 'Игры и звук' 'shake' 'Менять режим, встряхнув геймпад' 'Переключает Xbox → PS4 → PS5 и запоминает выбор для игры.' 'yes'
 Add-Check 'Игры и звук' 'voice' 'Голосовые подсказки геймпада' 'Объявлять смену режима и предупреждать о низком заряде.' 'yes'
-Add-Number 'Игры и звук' 'voice_volume' 'Громкость голосовых подсказок' 'От 1 — тихо до 10 — громко.' 1 10 1 0 '2' 1
+Add-Number 'Игры и звук' 'voice_volume' 'Громкость голосовых подсказок' 'От 1 — обычная громкость голоса Windows до 10 — усиление в 10 раз.' 1 10 1 0 '2' 1
 Add-Check 'Дополнительно' 'restore_audio' 'Сохранять выбранные колонки и микрофон' 'Возвращать их, если Windows переключилась на геймпад.' 'yes'
 Add-Check 'Дополнительно' 'mic_button_stats' 'Открывать статистику кнопкой микрофона' 'Повторное нажатие скрывает окно статистики.' 'yes'
 Add-Check 'Дополнительно' 'screen_light' 'Менять цвет подсветки по изображению' 'Подсветка принимает цвет, преобладающий на экране игры.' 'no'
 Add-Check 'Дополнительно' 'light_rhythm' 'Пульсация подсветки в такт игре' 'Действует, только когда включён цвет подсветки по изображению.' 'yes'
-Add-Check 'Дополнительно' 'dsx_mods' 'Принимать эффекты от модов DSX · опытная функция' 'Для совместимых модов курков и подсветки. Не запускайте DSX.' 'no'
+Add-Check 'Дополнительно' 'dsx_mods' 'Принимать эффекты от модов DSX · опытная функция' "Позволяет совместимым модам управлять курками и подсветкой.`nНе запускайте приложение DSX одновременно." 'yes'
 Add-Check 'Дополнительно' 'simulated_speaker' 'Звуки игры из динамика · опытная функция' 'В режимах Xbox и PS4 воспроизводить высокие звуки игры.' 'no'
 Add-Check 'Дополнительно' 'speaker_voices' 'Добавить голоса и фон в динамик' 'Работает, только если включены звуки игры из динамика выше.' 'no'
 Add-Check 'Дополнительно' 'fast_haptics' 'Быстрая передача вибрации · опытная функция' 'Только Xbox и PS4; на некоторых геймпадах вибрация пропадает.' 'no'
 $footer = New-Object Windows.Forms.Panel; $footer.SetBounds(205, 620, 715, 80); $footer.BackColor = $white; $form.Controls.Add($footer)
-$status = Label $footer 'Профили отдельных игр могут отличаться.' 31 16 420 43 9 $muted
+$status = Label $footer 'В настройках отдельных игр могут быть другие значения.' 31 16 420 43 9 $muted
 $save = New-Object Windows.Forms.Button; $save.Text = 'Сохранить'; $save.SetBounds(550, 20, 125, 40)
 $save.FlatStyle = 'Flat'; $save.FlatAppearance.BorderSize = 0; $save.BackColor = $accent; $save.ForeColor = $white
 $save.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold); $footer.Controls.Add($save)
