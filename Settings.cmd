@@ -1,2 +1,2 @@
 @echo off
-wscript.exe "%~dp0Settings.vbs"
+start "" "%~dp0SettingsLauncher.exe"

@@ -1,4 +1,4 @@
-﻿param([string]$IniPath = '', [switch]$SelfTest, [switch]$SmokeTest)
+﻿param([string]$IniPath = '', [switch]$SelfTest, [switch]$SmokeTest, [string]$CaptureDir = '')
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 

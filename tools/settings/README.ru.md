@@ -2,7 +2,13 @@
 
 Отдельное окно для существующей установки ds5haptics. Не заменяет программу и её локализацию. Использует Windows PowerShell и Windows Forms, входящие в Windows.
 
-Для запуска без окна консоли откройте `Settings.vbs` рядом с `ds5haptics.exe`. Кнопка в меню приложения использует тот же способ. Для запуска с нестандартным расположением файла настроек:
+Чтобы собрать запуск без окна консоли, из корня проекта выполните:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\build-launcher.ps1
+```
+
+Разместите полученный `SettingsLauncher.exe`, `Settings.cmd` и папку `tools/settings` рядом с `ds5haptics.exe`. Кнопка в меню приложения использует этот запуск. Для запуска с нестандартным расположением файла настроек:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini
@@ -23,3 +29,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\Setting
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini -SmokeTest
 ```
+
+Для изображений трёх разделов используйте `-CaptureDir` вместо `-SmokeTest`.

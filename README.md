@@ -1,4 +1,4 @@
-> **Русская версия:** этот форк содержит русский перевод приложения и [окно настроек DualSense](tools/settings/README.ru.md). В собранной версии окно также открывается через пункт «Настройки» в меню значка. Для этого разместите `Settings.cmd`, `Settings.vbs` и папку `tools/settings` рядом с `ds5haptics.exe`.
+> **Русская версия:** этот форк содержит русский перевод приложения и [окно настроек DualSense](tools/settings/README.ru.md). В собранной версии окно также открывается через пункт «Настройки» в меню значка. Для этого разместите `Settings.cmd`, собранный `SettingsLauncher.exe` и папку `tools/settings` рядом с `ds5haptics.exe`.
 
 <p align="center">
   <img src="docs/banner.svg" alt="ds5haptics" width="100%">

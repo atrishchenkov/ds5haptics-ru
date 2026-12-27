@@ -165,6 +165,23 @@ if ($SmokeTest) {
         $form.Close()
     })
     $form.Add_Shown({ $timer.Start() })
+} elseif ($CaptureDir) {
+    [IO.Directory]::CreateDirectory($CaptureDir) | Out-Null
+    $timer = New-Object Windows.Forms.Timer; $timer.Interval = 300
+    $timer.Add_Tick({
+        $timer.Stop()
+        $files = @('01-main.png', '02-games-and-sound.png', '03-advanced.png')
+        for ($i = 0; $i -lt $names.Count; $i++) {
+            $nav[$names[$i]].PerformClick()
+            [Windows.Forms.Application]::DoEvents()
+            $image = New-Object Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($image, (New-Object Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $image.Save((Join-Path $CaptureDir $files[$i]), [Drawing.Imaging.ImageFormat]::Png)
+            $image.Dispose()
+        }
+        $form.Close()
+    })
+    $form.Add_Shown({ $timer.Start() })
 }
 [void]$form.ShowDialog()
 if ($SmokeTest) { [IO.File]::Delete($testIni); if ($script:smokeFailure) { throw $script:smokeFailure }; 'Проверены окно, разделы, ползунок и сохранение.' }
