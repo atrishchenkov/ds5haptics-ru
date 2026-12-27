@@ -87,14 +87,14 @@ function Add-Check([string]$Page, [string]$Key, [string]$Title, [string]$Help, [
     $null = Label $card $Help 38 40 570 22 9 $script:muted
 }
 Add-Number 'Основное' 'light_brightness' 'Яркость подсветки, %' '0 — выключена; 100 — полная яркость.' 0 100 1 0 '100' 1
-Add-Number 'Основное' 'haptics' 'Сила вибрации' '1,0 — обычная; 0,9 — немного слабее; 0 — выключена.' 0 10 0.1 1 '1' 10
+Add-Number 'Основное' 'haptics' 'Сила вибрации, %' '100% — как в игре; 90% — немного слабее; 0% — без эффектов.' 0 1000 1 0 '1' 1 100
 Add-Number 'Основное' 'low_battery' 'Предупреждать при заряде, %' 'Например, 15 — предупреждать при 15% и ниже. 0 — отключить.' 0 95 1 0 '15' 1
-Add-Check 'Основное' 'battery_saver' 'Экономить заряд, когда геймпад молчит' 'Прекращает передачу звука и вибрации, пока их нет.' 'yes'
+Add-Check 'Основное' 'battery_saver' 'Экономить заряд во время тишины' 'Не отправлять данные звука и вибрации, пока они отсутствуют.' 'yes'
 Add-Check 'Игры и звук' 'auto_xbox' 'Автоматически включать режим Xbox или PS4' 'Если игра не использует DualSense, но использует Xbox-геймпад.' 'yes'
-Add-Number 'Игры и звук' 'auto_wait' 'Время до смены режима, сек.' 'Считается только время, когда вы пользуетесь геймпадом.' 5 600 5 0 '50' 1
+Add-Number 'Игры и звук' 'auto_wait' 'Время до автоматической смены режима, сек.' 'Засчитывается только время использования геймпада в игре.' 5 600 5 0 '50' 1
 Add-Check 'Игры и звук' 'simulated_haptics' 'Добавлять вибрацию от звуков игры' 'В режимах Xbox и PS4 дополняет обычную вибрацию игры.' 'yes'
-Add-Number 'Игры и звук' 'sensitivity' 'Чувствительность вибрации к звуку' 'Чем выше значение, тем чаще звуки вызывают сильную вибрацию.' 1 10 1 0 '5' 1
-Add-Number 'Игры и звук' 'speaker' 'Громкость динамика геймпада, %' '100% — как в игре; 200% — вдвое громче; 0% — без звука.' 0 1000 10 0 '1' 1 100
+Add-Number 'Игры и звук' 'sensitivity' 'Частота сильной вибрации от звука' 'В Xbox и PS4: 1 — только громкие звуки, 10 — почти все.' 1 10 1 0 '5' 1
+Add-Number 'Игры и звук' 'speaker' 'Громкость динамика геймпада, %' '100% — как в игре; 200% — вдвое громче; 0% — без звука.' 0 1000 1 0 '1' 1 100
 Add-Check 'Игры и звук' 'max_controller_volume' 'Не снижать громкость по команде игры' 'Использовать максимальный уровень, даже если игра его уменьшает.' 'no'
 Add-Check 'Игры и звук' 'shake' 'Менять режим, встряхнув геймпад' 'Переключает Xbox → PS4 → PS5 и запоминает выбор для игры.' 'yes'
 Add-Check 'Игры и звук' 'voice' 'Голосовые подсказки геймпада' 'Объявлять смену режима и предупреждать о низком заряде.' 'yes'
@@ -106,7 +106,7 @@ Add-Check 'Дополнительно' 'light_rhythm' 'Пульсация под
 Add-Check 'Дополнительно' 'dsx_mods' 'Принимать эффекты от модов DSX · опытная функция' 'Для совместимых модов курков и подсветки. Не запускайте DSX.' 'no'
 Add-Check 'Дополнительно' 'simulated_speaker' 'Звуки игры из динамика · опытная функция' 'В режимах Xbox и PS4 воспроизводить высокие звуки игры.' 'no'
 Add-Check 'Дополнительно' 'speaker_voices' 'Добавить голоса и фон в динамик' 'Работает, только если включены звуки игры из динамика выше.' 'no'
-Add-Check 'Дополнительно' 'fast_haptics' 'Быстрая передача вибрации · опытная функция' 'В режимах Xbox и PS4 вибрация может пропасть через несколько секунд.' 'no'
+Add-Check 'Дополнительно' 'fast_haptics' 'Быстрая передача вибрации · опытная функция' 'Только Xbox и PS4; на некоторых геймпадах вибрация пропадает.' 'no'
 $footer = New-Object Windows.Forms.Panel; $footer.SetBounds(205, 620, 715, 80); $footer.BackColor = $white; $form.Controls.Add($footer)
 $status = Label $footer 'Профили отдельных игр могут отличаться.' 31 16 420 43 9 $muted
 $save = New-Object Windows.Forms.Button; $save.Text = 'Сохранить'; $save.SetBounds(550, 20, 125, 40)
@@ -160,9 +160,11 @@ if ($SmokeTest) {
             $controls['light_brightness'].Value = 16
             if ($controls['light_brightness'].Tag.Slider.Value -ne 16) { throw 'Ползунок не обновился.' }
             $controls['speaker'].Value = 120
+            $controls['haptics'].Value = 85
             $save.PerformClick()
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'light_brightness' '') -ne '16') { throw 'Значение не сохранилось.' }
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'speaker' '') -ne '1.2') { throw 'Громкость динамика сохранена неверно.' }
+            if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'haptics' '') -ne '0.85') { throw 'Сила вибрации сохранена неверно.' }
         } catch { $script:smokeFailure = $_.Exception.Message }
         $form.Close()
     })
