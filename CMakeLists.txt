@@ -16,7 +16,8 @@ if(WIN32)
   if(MSVC)
     target_compile_options(ds5haptics PRIVATE /utf-8 /W4)
   else()
-    target_link_options(ds5haptics PRIVATE -municode)
+    target_link_options(ds5haptics PRIVATE -municode -static)
+    target_link_libraries(ds5haptics PRIVATE dxgi d3d11)
   endif()
 
   if(DS5_SPEAKER)
@@ -42,7 +43,7 @@ if(WIN32)
 endif()
 
 # ---- Tests (Linux) ----
-if(NOT MSVC)
+if(NOT WIN32)
   find_package(Threads REQUIRED)
   # El test replica el layout de SAxense con extensiones GNU (no compila con MSVC).
   add_executable(test_packet tests/test_packet.cpp)

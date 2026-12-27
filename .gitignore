@@ -1,5 +1,6 @@
 # Compilación / build output
 build/
+build-local/
 *.exe
 *.obj
 *.pdb

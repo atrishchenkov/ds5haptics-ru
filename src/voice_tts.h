@@ -8,7 +8,8 @@
 // Genera la frase como audio (48 kHz, mono) en memoria; después se manda al parlante del
 // mando como cualquier otro sonido. No hace falta descargar ni grabar nada. Se busca una
 // voz del idioma pedido (las de escritorio y, si no hay, las "OneCore" de Windows 10/11);
-// si no hay ninguna en español, Speaker::spanish() lo indica para hablar en inglés.
+// si no hay ninguna en español o ruso, Speaker::language() lo indica (0) para hablar en inglés.
+// Códigos de idioma para init(): 0 = inglés, 1 = español, 2 = ruso.
 #pragma once
 #include <windows.h>
 #include <objbase.h>
@@ -34,21 +35,23 @@ public:
     ~Speaker() { if (voice_) voice_->Release(); }
 
     // Llamar desde el hilo que va a hablar (con COM ya iniciado en ese hilo).
-    bool init(bool wantSpanish) {
+    // lang: 0 = inglés, 1 = español, 2 = ruso.
+    bool init(int lang) {
         using namespace sapi_ids;
+        if (lang != 1 && lang != 2) lang = 0;
         if (FAILED(CoCreateInstance(kSpVoice, nullptr, CLSCTX_ALL, kISpVoice, reinterpret_cast<void**>(&voice_))) || !voice_)
             return false;
-        const WORD want = wantSpanish ? 0x0A : 0x09;   // LANG_SPANISH / LANG_ENGLISH
+        const WORD want = lang == 1 ? 0x0A : lang == 2 ? 0x19 : 0x09;   // LANG_SPANISH / LANG_RUSSIAN / LANG_ENGLISH
         ISpObjectToken* tok = findVoice(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices", want);
         if (!tok) tok = findVoice(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices", want);
         if (tok) {
             voice_->SetVoice(tok);
             tok->Release();
-            spanish_ = wantSpanish;
+            lang_ = lang;
         } else {
             // Sin voz del idioma: la predeterminada (casi siempre una en inglés)
-            spanish_ = false;
-            if (wantSpanish) {
+            lang_ = 0;
+            if (lang != 0) {
                 ISpObjectToken* en = findVoice(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices", 0x09);
                 if (!en) en = findVoice(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices", 0x09);
                 if (en) { voice_->SetVoice(en); en->Release(); }
@@ -58,7 +61,8 @@ public:
         return true;
     }
 
-    bool spanish() const { return spanish_; }
+    int language() const { return lang_; }
+    bool spanish() const { return lang_ == 1; }
 
     // Frase -> audio mono de 48 kHz entre -1 y 1. Tarda unos cientos de ms.
     bool synthesize(const std::wstring& text, std::vector<float>& out) {
@@ -149,7 +153,7 @@ private:
     }
 
     ISpVoice* voice_ = nullptr;
-    bool spanish_ = false;
+    int lang_ = 0;
 };
 
 }  // namespace ds5

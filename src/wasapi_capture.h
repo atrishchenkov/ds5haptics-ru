@@ -128,7 +128,7 @@ private:
         return r;
     }
     static std::wstring friendlyName(IMMDevice* dev) {
-        std::wstring r = L"(sin nombre)";
+        std::wstring r = trw(L"(sin nombre)", L"(no name)");
         Com<IPropertyStore> props;
         if (FAILED(dev->OpenPropertyStore(STGM_READ, props.put()))) return r;
         PROPVARIANT pv;
@@ -180,8 +180,9 @@ private:
         if (l >= int(ch)) l = int(ch) - 1;
         if (r >= int(ch)) r = int(ch) - 1;
 
-        formatDesc_ = narrowW(friendlyName(dev.get())) + " — " + std::to_string(rate) + " Hz, " +
-                      std::to_string(ch) + " canales, " + (isFloat ? "float" : std::to_string(bits) + " bits") +
+        formatDesc_ = narrowW(friendlyName(dev.get())) + " — " + std::to_string(rate) + tr(" Hz", " Hz") + ", " +
+                      std::to_string(ch) + tr(" canales, ", " canales, ") +
+                      (isFloat ? "float" : std::to_string(bits) + tr(" bits", " bits")) +
                       tr(" (usando canales ", " (using channels ") + std::to_string(l + 1) + tr(" y ", " and ") + std::to_string(r + 1) + ")";
         // Volumen del sistema para esta salida (opcional: si falla, se sigue sin compensar)
         Com<IAudioEndpointVolume> vol;

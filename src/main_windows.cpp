@@ -122,7 +122,7 @@ static std::string lastErr() {
     wchar_t* msg = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                    nullptr, e, 0, reinterpret_cast<LPWSTR>(&msg), 0, nullptr);
-    std::string s = "error " + std::to_string(e);
+    std::string s = tr("error ", "error ") + std::to_string(e);
     if (msg) { s += ": " + narrow(msg); LocalFree(msg); }
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     return s;
@@ -596,7 +596,8 @@ static int cmdList() {
     if (list.empty()) { std::printf(tr("No se encontró ningún DualSense.\n", "No DualSense found.\n")); return 1; }
     for (size_t i = 0; i < list.size(); ++i) {
         const auto& d = list[i];
-        std::printf("[%zu] %s  VID %04X PID %04X  %-9s  in %u  out %u  feat %u\n    %s\n", i,
+        std::printf(tr("[%zu] %s  VID %04X PID %04X  %-9s  in %u  out %u  feat %u\n    %s\n",
+                       "[%zu] %s  VID %04X PID %04X  %-9s  in %u  out %u  feat %u\n    %s\n"), i,
                     narrow(d.product).c_str(), d.vid, d.pid, d.bluetooth ? "Bluetooth" : "USB",
                     d.inLen, d.outLen, d.featLen, narrow(d.path).c_str());
     }
@@ -616,7 +617,7 @@ static int cmdInfo(const Options& opt) {
     if (last < 0) std::printf(tr("No llegó ningún reporte de entrada (%s). Mové un stick y repetí.\n", "No input report arrived (%s). Move a stick and try again.\n"), lastErr().c_str());
     else std::printf(tr("Reportes de entrada: %d completos (0x31), %d simples (0x01), %d otros. Último: 0x%02X -> %s\n", "Input reports: %d full (0x31), %d basic (0x01), %d other. Last: 0x%02X -> %s\n"),
                      full, simple, other, last,
-                     last == 0x31 ? tr("modo completo, correcto", "full mode, OK") : last == 0x01 ? tr("sigue en modo simple", "still in basic mode") : "desconocido");
+                     last == 0x31 ? tr("modo completo, correcto", "full mode, OK") : last == 0x01 ? tr("sigue en modo simple", "still in basic mode") : tr("desconocido", "unknown mode"));
     setLightbar(dev, opt, 0x00, 0xFF, 0x40);
     std::printf(tr("Si la barra de luz se puso verde, la escritura por Bluetooth funciona.\n", "If the light bar turned green, writing over Bluetooth works.\n"));
     return 0;
@@ -671,12 +672,12 @@ static int cmdLive(const Options& opt) {
     }
     if (cfg.agc)
         std::printf(tr("Intensidad fija al %.0f%% (AGC) | volumen de Windows %s | ganancia extra %.2f\n", "Fixed intensity at %.0f%% (AGC) | Windows volume %s | extra gain %.2f\n"),
-                    cfg.level * 100, opt.volComp ? "compensado" : tr("sin compensar", "not compensated"), cfg.gain);
+                    cfg.level * 100, opt.volComp ? tr("compensado", "compensated") : tr("sin compensar", "not compensated"), cfg.gain);
     else
         std::printf(tr("Ganancia %.2f (AGC desactivado) | volumen de Windows %s\n", "Gain %.2f (AGC off) | Windows volume %s\n"), cfg.gain,
-                    opt.volComp ? "compensado" : tr("sin compensar", "not compensated"));
+                    opt.volComp ? tr("compensado", "compensated") : tr("sin compensar", "not compensated"));
     std::printf(tr("Pasa-bajos %s | compuerta %.3f | pre-búfer %.0f ms\n", "Low-pass %s | gate %.3f | pre-buffer %.0f ms\n"),
-                cfg.lowpassHz > 0 ? (std::to_string(int(cfg.lowpassHz)) + " Hz").c_str() : tr("desactivado", "off"),
+                cfg.lowpassHz > 0 ? (std::to_string(int(cfg.lowpassHz)) + tr(" Hz", " Hz")).c_str() : tr("desactivado", "off"),
                 cfg.gate, cfg.latencyMs);
     std::printf(tr("Poné música, un video o un juego. Ctrl+C para cortar.\n", "Play music, a video or a game. Ctrl+C to stop.\n"));
 
@@ -1796,7 +1797,26 @@ static int cmdVirtual(const Options& opt) {
     });
 
     // Hilo de los avisos hablados: genera la frase con la voz de Windows y la manda al parlante
-    auto phrase = [&](int kind, int arg, bool es) -> std::wstring {
+    // lang: 0 = inglés, 1 = español, 2 = ruso (el idioma de la voz que realmente se consiguió).
+    auto phrase = [&](int kind, int arg, int lang) -> std::wstring {
+        if (lang == 2) {
+            if (kind == kSayOn) return L"Гаптика DualSense включена.";
+            if (kind == kSayDesktop) return L"Игра закрыта. Режим рабочего стола.";
+            if (kind == kSayMode) {
+                if (arg == ds5::kModeXbox) return L"Режим Xbox.";
+                if (arg == ds5::kModePs4) return L"Режим Пэ Эс Четыре.";
+                return L"Режим Пэ Эс Пять.";
+            }
+            const int n = arg < 0 ? 0 : arg;
+            const int m100 = n % 100, m10 = n % 10;
+            const wchar_t* word = (m100 >= 11 && m100 <= 14) ? L"процентов"
+                                : m10 == 1 ? L"процент"
+                                : (m10 >= 2 && m10 <= 4) ? L"процента" : L"процентов";
+            wchar_t b[200];
+            std::swprintf(b, 200, L"Низкий заряд. Осталось %d %s.", n, word);
+            return b;
+        }
+        const bool es = lang == 1;
         const bool ar = es && ds5::isArgento();
         if (kind == kSayOn)
             return !es ? L"D S 5 haptics on." : ar ? L"De ese cinco h\u00e1ptics activado. A darle." : L"De ese cinco h\u00e1ptics activado.";
@@ -1892,15 +1912,22 @@ static int cmdVirtual(const Options& opt) {
             if (!voiceOn) continue;
             if (!ttsTried) {   // se prepara recién al primer aviso
                 ttsTried = true;
-                ttsReady = tts->init(!ds5::isEnglish());
+                const int wantLang = ds5::isRussian() ? 2 : (ds5::isEnglish() ? 0 : 1);
+                ttsReady = tts->init(wantLang);
                 std::lock_guard<std::mutex> lg(logMu);
                 if (!ttsReady) std::printf(tr("\nAVISO: no se pudo iniciar la voz de Windows; sin avisos hablados.\n", "\nWARNING: could not start the Windows voice; no spoken notices.\n"));
-                else if (!ds5::isEnglish() && !tts->spanish())
-                    std::printf(tr("\nNo hay voz de Windows en español instalada: los avisos se dicen en inglés.\n", "\nNo Spanish Windows voice installed: notices are spoken in English.\n"));
+                else if (wantLang != 0 && tts->language() != wantLang) {
+                    if (wantLang == 2)
+                        std::printf(tr("\nNo Russian Windows voice installed: notices are spoken in English.\n",
+                                       "\nNo Russian Windows voice installed: notices are spoken in English.\n"));
+                    else
+                        std::printf(tr("\nNo hay voz de Windows en español instalada: los avisos se dicen en inglés.\n",
+                                       "\nNo Spanish Windows voice installed: notices are spoken in English.\n"));
+                }
             }
             if (!ttsReady) continue;
             std::vector<float> pcm;
-            if (!tts->synthesize(phrase(req.first, req.second, tts->spanish()), pcm)) continue;
+            if (!tts->synthesize(phrase(req.first, req.second, tts->language()), pcm)) continue;
             routeSpeaker();
             voiceQ.push(pcm, voiceVolume.load());
             for (int i = 0; i < 300 && voiceQ.active() && !g_stop; ++i) Sleep(50);
@@ -2042,6 +2069,14 @@ static int cmdVirtual(const Options& opt) {
         applyHotkey(statsHotkey);
         ds5ui::Tray::Callbacks tcb;
         tcb.exit = [] { g_stop = true; };
+        tcb.settings = [] {
+            const std::wstring dir = selfDir();
+            const std::wstring launcher = dir + L"\\Settings.cmd";
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", launcher.c_str(), nullptr, dir.c_str(), SW_HIDE)) <= 32) {
+                MessageBoxW(nullptr, ds5::trw(L"No se pudieron abrir los ajustes. Compruebe que Settings.cmd esté junto a ds5haptics.exe.", L"Could not open settings. Make sure Settings.cmd is next to ds5haptics.exe."),
+                            L"ds5haptics", MB_OK | MB_ICONERROR);
+            }
+        };
         tcb.autostartOn = [] { return autostartIsOn(); };
         tcb.setAutostart = [&](bool on) {
             bool ok = autostartSet(on);
@@ -2347,9 +2382,9 @@ static int cmdVirtual(const Options& opt) {
             st.charging = batteryCharging;
             st.full = batteryCharging && batteryPct >= 100;
             st.lowWarn = micPulsing;
-            st.hapticState = opt.noHaptics ? "desactivada"
+            st.hapticState = opt.noHaptics ? tr("desactivada", "disabled")
                              : (pmS != ds5::kModePs5 && simRunning) ? tr("simulada", "simulated")
-                             : vds.speakerStreaming() ? (hapticActive ? "activa" : tr("en silencio", "silent")) : tr("el juego no manda", "game sends none");
+                             : vds.speakerStreaming() ? (hapticActive ? tr("activa", "active") : tr("en silencio", "silent")) : tr("el juego no manda", "game sends none");
             st.hapticLevel = (pmS != ds5::kModePs5 && simRunning) ? simFx.level() : pk;
             st.hapticGain = profHapticGain;
             unsigned wc = writeCount.exchange(0);
@@ -2380,8 +2415,8 @@ static int cmdVirtual(const Options& opt) {
         if (opt.quiet) continue;
         int bars = int(pk * 10 + 0.5f);
         std::string meter = std::string(size_t(bars), '#') + std::string(size_t(10 - bars), '.');
-        const char* hstate = opt.noHaptics ? "desactivada"
-                             : vds.speakerStreaming() ? (hapticActive ? "activa" : "silencio")
+        const char* hstate = opt.noHaptics ? tr("desactivada", "disabled")
+                             : vds.speakerStreaming() ? (hapticActive ? tr("activa", "active") : tr("silencio", "silent"))
                                                       : tr("sin audio", "no audio");
         char lat[64] = "";
         if (vds.speakerStreaming()) {
@@ -2394,17 +2429,17 @@ static int cmdVirtual(const Options& opt) {
         const unsigned outs = pm == ds5::kModePs4 ? vps4.outputs() : pm == ds5::kModeXbox ? vxbox.outputs() : vds.outputs();
         char batt[16] = "";
         if (batteryPct >= 0) std::snprintf(batt, sizeof(batt), " %d%%%s", batteryPct.load(), batteryCharging ? "+" : "");
-        const char* state = server.imported() ? (conf ? "conectado" : "enumerando") : tr("esperando", "waiting");
+        const char* state = server.imported() ? (conf ? tr("conectado", "connected") : tr("enumerando", "enumerating")) : tr("esperando", "waiting");
         // Línea corta (cabe en 100 columnas) para que la consola no la parta
         if (pm != ds5::kModePs5)
             std::printf(tr("\r %s | modo %s | BT %s %3.0fHz%s | salidas %-5u%s | %s golpes %u parlante %u      ", "\r %s | mode %s | BT %s %3.0fHz%s | outputs %-5u%s | %s hits %u speaker %u      "),
-                        state, ds5::padModeName(pm), btLost ? "PERDIDO" : "ok", hz, batt, outs,
-                        outErrors ? (" err " + std::to_string(outErrors.load())).c_str() : "",
+                        state, ds5::padModeName(pm), btLost ? tr("PERDIDO", "LOST") : "ok", hz, batt, outs,
+                        outErrors ? (tr(" err ", " err ") + std::to_string(outErrors.load())).c_str() : "",
                         simRunning ? tr("háptica simulada", "simulated haptics") : tr("vibración clásica", "classic rumble"), simFx.impacts(), simFx.speakerHits());
         else
             std::printf(tr("\r %s | BT %s %3.0fHz%s | salidas %-5u%s | háptica [%s] %-9s%s    ", "\r %s | BT %s %3.0fHz%s | outputs %-5u%s | haptics [%s] %-9s%s    "),
-                        state, btLost ? "PERDIDO" : "ok", hz, batt, outs,
-                        outErrors ? (" err " + std::to_string(outErrors.load())).c_str() : "",
+                        state, btLost ? tr("PERDIDO", "LOST") : "ok", hz, batt, outs,
+                        outErrors ? (tr(" err ", " err ") + std::to_string(outErrors.load())).c_str() : "",
                         meter.c_str(), hstate, lat);
         std::fflush(stdout);
     }
@@ -2455,7 +2490,7 @@ static void usage() {
         "  --setreport     Enviar con HidD_SetOutputReport en vez de WriteFile\n"
         "  --seq           Experimental: numerar reportes en el nibble alto del byte 1\n"
         "  --no-lightbar   No cambiar el color de la barra de luz\n"
-        "  --lang es|en    Idioma (por defecto, el de Windows)\n\n"
+        "  --lang es|en|ru Idioma (por defecto, el de Windows)\n\n"
         "Opciones de 'live':\n"
         "  --source N      Salida a capturar, de 'sources' (por defecto la predeterminada)\n"
         "  --lowpass Hz    Pasa-bajos para quedarse con graves y golpes (300; 0 = desactivado)\n"
@@ -2478,7 +2513,7 @@ static void usage() {
         "  --speaker       Experimental: también el sonido del parlante del mando\n"
         "  --normal        Modo con pre-búfer (el predeterminado es el directo, de menor latencia)\n"
         "  --report-bytes N  Experimental, modo directo: 32 = reportes cada 5,3 ms (por defecto 64)\n"
-        "  --latency ms    Pre-búfer del modo normal (20)\n", "ds5haptics — DualSense over Bluetooth with haptics\n\nUsage:\n  ds5haptics list                      List connected DualSense controllers\n  ds5haptics info                      Check full mode and writing (green light bar)\n  ds5haptics test sine [Hz] [sec]      Sine (default 150 Hz, 3 s)\n  ds5haptics test sweep [sec]          40-400 Hz sweep\n  ds5haptics test pulses [sec]         Taps alternating left/right\n  ds5haptics play file.wav             Play a WAV file as haptics\n  ds5haptics raw file.raw              Raw s8 stereo 3000 Hz (SAxense format)\n  ds5haptics sources                   List Windows audio outputs\n  ds5haptics live                      Turn whatever plays on the PC into haptics\n  ds5haptics virtual                   Create a virtual USB DualSense (needs usbip-win2)\n  ds5haptics background               Same as 'virtual --speaker', without a window\n  ds5haptics stop                      Stop the background instance\n  ds5haptics autostart on|off|status   Start by itself with Windows\n  ds5haptics hidhide-setup             Set up HidHide automatically\n  ds5haptics config                    Open per-game profiles (mode, speaker, haptics, battery)\n  ds5haptics battery                   Show the controller battery\n\nGeneral options:\n  --device N      Use controller N from 'list'\n  --gain G        Extra gain (1.0; live without AGC: 2.0)\n  --ch L,R        Channels to use, from 1 (4-channel WAV: 3,4; live: 1,2)\n  --loop          Repeat the file until Ctrl+C\n  --setreport     Send with HidD_SetOutputReport instead of WriteFile\n  --seq           Experimental: number reports in the high nibble of byte 1\n  --no-lightbar   Do not change the light bar color\n  --lang es|en    Language (default: the Windows language)\n\n'live' options:\n  --source N      Output to capture, from 'sources' (default: the default output)\n  --lowpass Hz    Low-pass to keep bass and hits (300; 0 = off)\n  --gate X        Below this level there is no vibration (0.001 with AGC, 0.01 without; 0 = off)\n  --latency ms    Pre-buffer: less = faster, more = fewer dropouts (25)\n  --level X       Fixed haptics intensity, 0.05-1.0 (0.9 = 90%%)\n  --agc-release ms  How fast it adapts when the volume drops (1000)\n  --no-agc        No fixed intensity: haptics follow the audio volume\n  --no-volcomp    Do not compensate the Windows volume\n\n'virtual' options:\n  --mode M        ps5, ps4 or xbox: how games see the controller (otherwise profiles decide)\n  --no-attach     Do not run 'usbip attach' (attach it by hand)\n  --wait          Wait for the controller to be turned on instead of exiting\n  --no-tray       No tray icon or stats panel\n  --log file      Write the output to a file (no status line)\n  --no-output     Diagnostics: do not forward game outputs to the controller\n  --no-haptics    Do not turn game audio into haptics\n  --strip-audio-flags  Diagnostics: do not forward the game's audio settings\n  --gain G        Native haptics gain (1.0)\n  --speaker       Experimental: the controller speaker sound too\n  --normal        Pre-buffered mode (the default is direct mode, with lower latency)\n  --report-bytes N  Experimental, direct mode: 32 = a report every 5.3 ms (default 64)\n  --latency ms    Pre-buffer for normal mode (20)\n"));
+        "  --latency ms    Pre-búfer del modo normal (20)\n", "ds5haptics — DualSense over Bluetooth with haptics\n\nUsage:\n  ds5haptics list                      List connected DualSense controllers\n  ds5haptics info                      Check full mode and writing (green light bar)\n  ds5haptics test sine [Hz] [sec]      Sine (default 150 Hz, 3 s)\n  ds5haptics test sweep [sec]          40-400 Hz sweep\n  ds5haptics test pulses [sec]         Taps alternating left/right\n  ds5haptics play file.wav             Play a WAV file as haptics\n  ds5haptics raw file.raw              Raw s8 stereo 3000 Hz (SAxense format)\n  ds5haptics sources                   List Windows audio outputs\n  ds5haptics live                      Turn whatever plays on the PC into haptics\n  ds5haptics virtual                   Create a virtual USB DualSense (needs usbip-win2)\n  ds5haptics background               Same as 'virtual --speaker', without a window\n  ds5haptics stop                      Stop the background instance\n  ds5haptics autostart on|off|status   Start by itself with Windows\n  ds5haptics hidhide-setup             Set up HidHide automatically\n  ds5haptics config                    Open per-game profiles (mode, speaker, haptics, battery)\n  ds5haptics battery                   Show the controller battery\n\nGeneral options:\n  --device N      Use controller N from 'list'\n  --gain G        Extra gain (1.0; live without AGC: 2.0)\n  --ch L,R        Channels to use, from 1 (4-channel WAV: 3,4; live: 1,2)\n  --loop          Repeat the file until Ctrl+C\n  --setreport     Send with HidD_SetOutputReport instead of WriteFile\n  --seq           Experimental: number reports in the high nibble of byte 1\n  --no-lightbar   Do not change the light bar color\n  --lang es|en|ru Language (default: the Windows language)\n\n'live' options:\n  --source N      Output to capture, from 'sources' (default: the default output)\n  --lowpass Hz    Low-pass to keep bass and hits (300; 0 = off)\n  --gate X        Below this level there is no vibration (0.001 with AGC, 0.01 without; 0 = off)\n  --latency ms    Pre-buffer: less = faster, more = fewer dropouts (25)\n  --level X       Fixed haptics intensity, 0.05-1.0 (0.9 = 90%%)\n  --agc-release ms  How fast it adapts when the volume drops (1000)\n  --no-agc        No fixed intensity: haptics follow the audio volume\n  --no-volcomp    Do not compensate the Windows volume\n\n'virtual' options:\n  --mode M        ps5, ps4 or xbox: how games see the controller (otherwise profiles decide)\n  --no-attach     Do not run 'usbip attach' (attach it by hand)\n  --wait          Wait for the controller to be turned on instead of exiting\n  --no-tray       No tray icon or stats panel\n  --log file      Write the output to a file (no status line)\n  --no-output     Diagnostics: do not forward game outputs to the controller\n  --no-haptics    Do not turn game audio into haptics\n  --strip-audio-flags  Diagnostics: do not forward the game's audio settings\n  --gain G        Native haptics gain (1.0)\n  --speaker       Experimental: the controller speaker sound too\n  --normal        Pre-buffered mode (the default is direct mode, with lower latency)\n  --report-bytes N  Experimental, direct mode: 32 = a report every 5.3 ms (default 64)\n  --latency ms    Pre-buffer for normal mode (20)\n"));
 }
 
 int wmain(int argc, wchar_t** wargv) {
@@ -2494,16 +2529,26 @@ int wmain(int argc, wchar_t** wargv) {
         for (size_t i = 0; i + 1 < args.size(); ++i)
             if (args[i] == "--lang") {
                 std::string l = ds5::ProfileSet::lower(args[i + 1]);
-                lang = l.rfind("en", 0) == 0 ? 1 : (l == "argento" || l == "es-ar" || l == "ar") ? 2 : 0;
+                lang = l.rfind("en", 0) == 0 ? 1
+                     : (l == "ru" || l.rfind("ru", 0) == 0 || l == "russian" || l == "ruso" || l == "rusa" ||
+                        l == "русский" || l == "рус") ? 3
+                     : (l == "argento" || l == "es-ar" || l == "ar") ? 2 : 0;
             }
         if (lang < 0) {
             std::string text;
             FILETIME t{};
             if (readIni(text, t)) lang = ds5::ProfileSet::parse(text).language;
         }
-        if (lang < 0) lang = (GetUserDefaultUILanguage() & 0x3FF) == 0x0A ? 0 : 1;   // 0x0A = LANG_SPANISH
-        ds5::setEnglish(lang == 1);
-        ds5::setArgento(lang == 2);
+        if (lang < 0) {
+            const WORD ui = GetUserDefaultUILanguage() & 0x3FF;   // 0x0A = LANG_SPANISH, 0x19 = LANG_RUSSIAN
+            lang = ui == 0x0A ? 0 : ui == 0x19 ? 3 : 1;
+        }
+        ds5::setEnglish(false);
+        ds5::setRussian(false);
+        ds5::setArgento(false);
+        if (lang == 1) ds5::setEnglish(true);
+        else if (lang == 2) ds5::setArgento(true);
+        else if (lang == 3) ds5::setRussian(true);
     }
 
     Options opt;

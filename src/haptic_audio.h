@@ -14,6 +14,8 @@
 #include <vector>
 #include <algorithm>
 
+#include "i18n.h"
+
 namespace ds5 {
 
 struct AudioBuffer {
@@ -34,7 +36,7 @@ inline uint32_t rd32(const uint8_t* p) {
 inline bool loadWav(const std::string& path, AudioBuffer& out, std::string& err) {
     using namespace detail;
     FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) { err = "no se pudo abrir el archivo"; return false; }
+    if (!f) { err = tr("no se pudo abrir el archivo", "could not open the file"); return false; }
     std::vector<uint8_t> d;
     uint8_t tmp[65536];
     size_t n;
@@ -42,7 +44,7 @@ inline bool loadWav(const std::string& path, AudioBuffer& out, std::string& err)
     std::fclose(f);
 
     if (d.size() < 12 || std::memcmp(d.data(), "RIFF", 4) || std::memcmp(d.data() + 8, "WAVE", 4)) {
-        err = "no es un archivo WAV (RIFF/WAVE)"; return false;
+        err = tr("no es un archivo WAV (RIFF/WAVE)", "not a WAV file (RIFF/WAVE)"); return false;
     }
     uint16_t fmtTag = 0, ch = 0, bits = 0;
     uint32_t rate = 0;
@@ -62,10 +64,10 @@ inline bool loadWav(const std::string& path, AudioBuffer& out, std::string& err)
         }
         pos = body + len + (len & 1);
     }
-    if (!pcm || !ch || !rate) { err = "WAV sin bloques fmt/data válidos"; return false; }
+    if (!pcm || !ch || !rate) { err = tr("WAV sin bloques fmt/data válidos", "WAV without valid fmt/data chunks"); return false; }
     if (!((fmtTag == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) ||
           (fmtTag == 3 && (bits == 32 || bits == 64)))) {
-        err = "formato WAV no soportado (usá PCM 8/16/24/32 o float)"; return false;
+        err = tr("formato WAV no soportado (usá PCM 8/16/24/32 o float)", "unsupported WAV format (use PCM 8/16/24/32 or float)"); return false;
     }
     size_t bps = bits / 8;
     size_t count = pcmLen / bps;
@@ -93,7 +95,7 @@ inline bool loadWav(const std::string& path, AudioBuffer& out, std::string& err)
 //   ffmpeg -i in.mp3 -ac 2 -ar 3000 -f s8 salida.raw)
 inline bool loadRawS8(const std::string& path, std::vector<int8_t>& out, std::string& err) {
     FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) { err = "no se pudo abrir el archivo"; return false; }
+    if (!f) { err = tr("no se pudo abrir el archivo", "could not open the file"); return false; }
     int8_t tmp[65536];
     size_t n;
     out.clear();

@@ -39,7 +39,7 @@ using ds5::trw;
 
 struct Stats {
     // Conexión
-    std::string winState = "esperando";   // estado del mando virtual en Windows
+    std::string winState = tr("esperando", "waiting");   // estado del mando virtual en Windows
     bool btOk = false;
     double inputHz = 0;
     int mode = 0;                          // 0 PS5, 1 PS4, 2 Xbox
@@ -48,7 +48,7 @@ struct Stats {
     int battery = -1;
     bool charging = false, full = false, lowWarn = false;
     // Háptica
-    std::string hapticState = "sin audio";
+    std::string hapticState = tr("sin audio", "no audio");
     float hapticLevel = 0;
     float hapticGain = 1;
     double ownLatencyMs = -1, writeMs = -1;
@@ -70,6 +70,7 @@ class Tray {
 public:
     struct Callbacks {
         std::function<void()> exit;
+        std::function<void()> settings;
         std::function<bool()> autostartOn;
         std::function<void(bool)> setAutostart;
         std::function<void(const std::string&)> log;
@@ -115,7 +116,7 @@ public:
 
 private:
     enum : UINT { kTrayMsg = WM_APP + 1, kToggleMsg = WM_APP + 2, kRehotkeyMsg = WM_APP + 3,
-                  kIdStats = 101, kIdAutostart = 102, kIdExit = 103,
+                  kIdStats = 101, kIdAutostart = 102, kIdExit = 103, kIdSettings = 104,
                   kTimerOverlay = 1, kTimerTip = 2, kHotkey = 1 };
 
     static std::string trigName(int m) {   // modo de efecto de un gatillo, en palabras
@@ -267,6 +268,7 @@ private:
         std::wstring statsItem = trw(L"Ver estadísticas", L"Show stats");
         if (!hotkeyLabel().empty()) statsItem += L"\t" + hotkeyLabel();
         AppendMenuW(m, MF_STRING | (overlayVisible_ ? MF_CHECKED : 0), kIdStats, statsItem.c_str());
+        AppendMenuW(m, MF_STRING, kIdSettings, trw(L"Configuración", L"Settings"));
         bool autoOn = cb_.autostartOn && cb_.autostartOn();
         AppendMenuW(m, MF_STRING | (autoOn ? MF_CHECKED : 0), kIdAutostart, trw(L"Iniciar con Windows", L"Start with Windows"));
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -278,6 +280,7 @@ private:
         PostMessageW(hidden_, WM_NULL, 0, 0);
         DestroyMenu(m);
         if (cmd == kIdStats) toggleOverlay();
+        else if (cmd == kIdSettings && cb_.settings) cb_.settings();
         else if (cmd == kIdAutostart && cb_.setAutostart) cb_.setAutostart(!autoOn);
         else if (cmd == kIdExit && cb_.exit) cb_.exit();
     }
@@ -386,7 +389,7 @@ private:
         std::string game = s.game.empty() ? std::string(tr("ninguno", "none")) : s.game;
         if (!s.profile.empty()) game += "  [" + s.profile + "]";
         row(trw(L"Juego", L"Game"), w(game));
-        row(trw(L"Mando", L"Controller"), w(s.btOk ? "Bluetooth ok, " + std::to_string(int(s.inputHz + 0.5)) + " Hz"
+        row(trw(L"Mando", L"Controller"), w(s.btOk ? tr("Bluetooth ok, ", "Bluetooth ok, ") + std::to_string(int(s.inputHz + 0.5)) + tr(" Hz", " Hz")
                                                    : std::string(tr("Bluetooth DESCONECTADO", "Bluetooth DISCONNECTED"))));
         row(L"Windows", w(s.winState));
 
@@ -431,7 +434,7 @@ private:
                 if (s.gameVolume >= 0)
                     sp += tr(", volumen ", ", volume ") + std::to_string(s.volumeForced ? 100 : s.gameVolume) + "%" +
                           (s.volumeForced ? tr(" (forzado)", " (forced)") : "");
-                if (s.speakerGain != 1.0f) { char b[24]; std::snprintf(b, sizeof(b), ", extra x%.0f", s.speakerGain); sp += b; }
+                if (s.speakerGain != 1.0f) { char b[24]; std::snprintf(b, sizeof(b), tr(", extra x%.0f", ", extra x%.0f"), s.speakerGain); sp += b; }
             }
             row(trw(L"Parlante", L"Speaker"), w(sp));
             std::string lat;

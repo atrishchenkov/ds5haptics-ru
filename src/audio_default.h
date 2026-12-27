@@ -22,6 +22,8 @@
 #include <cwctype>
 #include <string>
 
+#include "i18n.h"
+
 namespace ds5 {
 
 // {f8679f50-850a-41cf-9c72-430f290290c8}
@@ -73,7 +75,7 @@ public:
                 if (!watching || saved_[f][r].empty() || !isActive(saved_[f][r])) continue;
                 if (setDefault(saved_[f][r], role(r))) {
                     if (!done.empty()) done += L", ";
-                    done += (f == 0 ? L"out: " : L"in: ") + friendlyName(saved_[f][r]);
+                    done += (f == 0 ? trw(L"out: ", L"out: ") : trw(L"in: ", L"in: ")) + friendlyName(saved_[f][r]);
                 }
             }
         return done;

@@ -69,7 +69,7 @@ struct ProfileSet {
     int lowBattery = 15;        // % desde el que parpadea el LED del micrófono (0 = desactivado)
     bool autoXbox = true;       // juegos sin perfil que no usan el DualSense cambian de modo solos
     int autoMode = kModeXbox;   // a qué modo pasan esos juegos (xbox o ps4)
-    int language = -1;          // -1 = el de Windows, 0 = español, 1 = inglés, 2 = argento
+    int language = -1;          // -1 = el de Windows, 0 = español, 1 = inglés, 2 = argento, 3 = ruso
     bool voice = true;          // avisos hablados por el parlante del mando
     float voiceVolume = 2.0f;   // volumen de los avisos (1 = como sale de Windows, hasta 10)
     bool batterySaver = true;   // no mandar háptica ni parlante mientras todo es silencio
@@ -233,6 +233,10 @@ struct ProfileSet {
             } else if (key == "idioma" || key == "language") {
                 std::string v = lower(trim(val));
                 if (inGeneral) ps.language = (v == "en" || v == "english" || v == "ingles" || v == "inglés" || v == "ingl\xc3\xa9s") ? 1
+                                           : (v == "ru" || v == "rus" || v == "russian" || v == "ruso" || v == "rusa" ||
+                                              v == "ru-ru" || v == "русский" || v == "рус" ||
+                                              v == "\xd1\x80\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9" ||
+                                              v == "\xd1\x80\xd1\x83\xd1\x81") ? 3
                                            : (v == "argento" || v == "es-ar" || v == "ar" || v == "rioplatense") ? 2
                                            : (v == "es" || v == "spanish" || v == "espanol" || v == "español" || v == "espa\xc3\xb1ol") ? 0 : -1;
             }
@@ -407,7 +411,7 @@ static const char* const kDefaultIniEn =
     "# voice_volume = volume of those notices (1 to 10). Only in [general].\r\n"
     "# restore_audio = yes/no: if Windows picks the controller as the audio output or mic,\r\n"
     "#        switch back to the one you had. Only in [general].\r\n"
-    "# language = en / es / argento / auto: message language (auto = the Windows language).\r\n"
+    "# language = en / es / ru / argento / auto: message language (auto = the Windows language).\r\n"
     "#        Only in [general].\r\n"
     "\r\n"
     "[general]\r\n"
@@ -441,7 +445,92 @@ static const char* const kDefaultIniEn =
     "# [gamename]\r\n"
     "# mode = xbox\r\n";
 
-inline const char* defaultIni() { return tr(kDefaultIniEs, kDefaultIniEn); }
+static const char* const kDefaultIniRu =
+    "# ds5haptics.ini - профили по играм\r\n"
+    "# Изменения применяются сами при сохранении (перезапускать ничего не нужно).\r\n"
+    "#\r\n"
+    "# speaker = дополнительная громкость динамика геймпада (1 = обычно, 2 = вдвое, до 10)\r\n"
+    "# haptics  = дополнительная интенсивность гаптики (1 = обычно)\r\n"
+    "# max_controller_volume = yes/no: игнорировать громкость динамика от игры и брать максимум\r\n"
+    "# mode = ps5 / ps4 / xbox: как игры видят геймпад. ps5 = полноценный DualSense (гаптика,\r\n"
+    "#        триггеры, динамик). ps4 и xbox = для игр без поддержки DualSense\r\n"
+    "#        (классическая вибрация, плюс симулированные гаптика и динамик). Сначала попробуйте\r\n"
+    "#        ps4; если не работает — xbox. Режим также переключается встряхиванием геймпада.\r\n"
+    "# simulated_haptics = yes/no: в режиме ps4/xbox звук игры превращается в гаптику (мягко для\r\n"
+    "#        шагов, дождя, ветра; сильно для ударов и взрывов).\r\n"
+    "# simulated_speaker = yes/no (ЭКСПЕРИМЕНТАЛЬНО): в режиме ps4/xbox высокие звуки тихо\r\n"
+    "#        звучат из динамика геймпада и становятся громче на механизмах и скрипах.\r\n"
+    "# speaker_voices = yes/no: вместе с simulated_speaker из динамика звучат голоса и фон\r\n"
+    "#        (примерно от 300 Гц, на более громком фоновом уровне). Тоже можно задать для игры.\r\n"
+    "# fast_haptics = yes/no (ЭКСПЕРИМЕНТАЛЬНО, по умолчанию no): пакеты только с гаптикой в\r\n"
+    "#        режиме ps4/xbox. На некоторых геймпадах гаптика пропадает через несколько секунд.\r\n"
+    "# sensitivity = от 1 до 10: насколько громким должно быть событие, чтобы считаться ударом\r\n"
+    "#        (1 = только взрывы, 10 = почти всё).\r\n"
+    "# low_battery = процент, с которого мигает подсветка кнопки микрофона (0 = никогда).\r\n"
+    "#        Только в [general].\r\n"
+    "# auto_xbox = yes/no: игра без профиля, которая за 50 с игры не использует DualSense\r\n"
+    "#        (но использует геймпады Xbox), сама переходит в режим xbox и записывается в конец\r\n"
+    "#        этого файла. Браузеры и видеоплееры не считаются. Только в [general].\r\n"
+    "# auto_wait = секунд использования геймпада до такого переключения (по умолчанию 50;\r\n"
+    "#        загрузки и компиляция шейдеров не считаются).\r\n"
+    "# shake = yes/no: сильное встряхивание геймпада переключает режим (xbox -> ps4 -> ps5)\r\n"
+    "#        и записывает его в профиль игры. Только в [general].\r\n"
+    "# mic_button_stats = yes/no: кнопка микрофона показывает или скрывает статистику.\r\n"
+    "# stats_hotkey = горячая клавиша для статистики (например, ctrl+alt+d; пусто = нет).\r\n"
+    "# dsx_mods = yes/no (экспериментально): принимать моды для DSX (триггеры и свет, которые\r\n"
+    "#        мод шлёт по UDP 127.0.0.1:6969). Не запускайте DSX одновременно. Только в [general].\r\n"
+    "# battery_saver = yes/no: не отправлять гаптику и звук на геймпад, пока всё молчит\r\n"
+    "#        (Bluetooth-радио геймпада отдыхает). Только в [general].\r\n"
+    "# light_brightness = от 0 до 100: яркость световой панели в % (0 = выключена; меньше расход\r\n"
+    "#        батареи). Только в [general].\r\n"
+    "# screen_light = yes/no: при открытой игре световая панель берёт цвет, преобладающий\r\n"
+    "#        на экране (красный, синий, зелёный...). Только в [general].\r\n"
+    "# light_rhythm = yes/no: вместе с screen_light яркость пульсирует от ударов в игре.\r\n"
+    "# auto_mode = xbox / ps4: в какой режим переходят такие игры (ps4 = значки PlayStation\r\n"
+    "#        в играх с поддержкой геймпада PS4). Только в [general].\r\n"
+    "# voice = yes/no: голосовые уведомления через динамик геймпада (режим, низкий заряд).\r\n"
+    "# voice_volume = громкость уведомлений (от 1 до 10). Только в [general].\r\n"
+    "# restore_audio = yes/no: если Windows выбрала геймпад устройством вывода звука или\r\n"
+    "#        микрофоном, вернуть прежнее устройство. Только в [general].\r\n"
+    "# language = ru / en / es / argento / auto: язык сообщений (auto = язык Windows).\r\n"
+    "#        Только в [general].\r\n"
+    "\r\n"
+    "[general]\r\n"
+    "speaker = 1\r\n"
+    "haptics = 1\r\n"
+    "max_controller_volume = no\r\n"
+    "mode = ps5\r\n"
+    "low_battery = 15\r\n"
+    "auto_xbox = yes\r\n"
+    "auto_mode = xbox\r\n"
+    "voice = yes\r\n"
+    "voice_volume = 2\r\n"
+    "restore_audio = yes\r\n"
+    "simulated_haptics = yes\r\n"
+    "simulated_speaker = no\r\n"
+    "sensitivity = 5\r\n"
+    "auto_wait = 50\r\n"
+    "shake = yes\r\n"
+    "mic_button_stats = yes\r\n"
+    "stats_hotkey =\r\n"
+    "dsx_mods = yes\r\n"
+    "battery_saver = yes\r\n"
+    "light_brightness = 100\r\n"
+    "screen_light = no\r\n"
+    "light_rhythm = yes\r\n"
+    "language = auto\r\n"
+    "\r\n"
+    "# Один профиль на игру: в скобках — часть имени .exe игры.\r\n"
+    "# Точное имя видно в ds5haptics.log (\"Игра на переднем плане: ...\").\r\n"
+    "# Пример для игры без поддержки DualSense (уберите # и укажите её .exe):\r\n"
+    "# [gamename]\r\n"
+    "# mode = xbox\r\n";
+
+inline const char* defaultIni() {
+    if (isEnglish()) return kDefaultIniEn;
+    if (isRussian()) return kDefaultIniRu;
+    return kDefaultIniEs;
+}
 // Compatibilidad con el nombre anterior (tests)
 static const char* const kDefaultIni = kDefaultIniEs;
 
@@ -474,8 +563,8 @@ static const char* const kIniUpgradeBlock2 =
 static const char* const kIniUpgradeBlock3 =
     "\r\n"
     "# --- Opcion nueva / New option ---\r\n"
-    "# idioma = es / en / auto: idioma de los mensajes (auto = el de Windows).\r\n"
-    "# language = es / en / auto: message language (auto = the Windows language).\r\n"
+    "# idioma = es / en / ru / auto: idioma de los mensajes (auto = el de Windows).\r\n"
+    "# language = es / en / ru / auto: message language (auto = the Windows language).\r\n"
     "[general]\r\n"
     "idioma = auto\r\n";
 
@@ -545,6 +634,8 @@ inline std::string shakeProfileBlock(const std::string& section, int mode) {
     const std::string m = padModeName(mode);
     if (isEnglish())
         return "\r\n# Chosen by shaking the controller\r\n[" + section + "]\r\nmode = " + m + "\r\n";
+    if (isRussian())
+        return "\r\n# Выбрано встряхиванием геймпада\r\n[" + section + "]\r\nmode = " + m + "\r\n";
     return "\r\n# Elegido agitando el mando\r\n[" + section + "]\r\nmodo = " + m + "\r\n";
 }
 
@@ -598,6 +689,9 @@ inline std::string autoProfileBlock(const std::string& exeName, int mode = kMode
     const std::string m = padModeName(mode == kModePs4 ? kModePs4 : kModeXbox);
     if (isEnglish())
         return "\r\n# Added automatically: " + exeName + " did not use the DualSense\r\n[" +
+               ProfileSet::baseName(exeName) + "]\r\nmode = " + m + "\r\n";
+    if (isRussian())
+        return "\r\n# Добавлено автоматически: " + exeName + " не использовала DualSense\r\n[" +
                ProfileSet::baseName(exeName) + "]\r\nmode = " + m + "\r\n";
     return "\r\n# Agregado automaticamente: " + exeName + " no uso el DualSense\r\n[" +
            ProfileSet::baseName(exeName) + "]\r\nmodo = " + m + "\r\n";
