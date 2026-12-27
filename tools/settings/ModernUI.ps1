@@ -59,20 +59,20 @@ function Card([string]$Page, [int]$Height) {
     $script:pages[$Page].Controls.Add($card); $script:ypos[$Page] += $Height + 10
     return $card
 }
-function Add-Number([string]$Page, [string]$Key, [string]$Title, [string]$Help, [decimal]$Min, [decimal]$Max, [decimal]$Step, [int]$Decimals, [string]$Default, [int]$Factor) {
+function Add-Number([string]$Page, [string]$Key, [string]$Title, [string]$Help, [decimal]$Min, [decimal]$Max, [decimal]$Step, [int]$Decimals, [string]$Default, [int]$Factor, [decimal]$DisplayScale = 1) {
     $card = Card $Page 112
     $null = Label $card $Title 18 13 450 25 10 $script:ink $true
     $null = Label $card $Help 19 40 565 22 9 $script:muted
     $box = New-Object Windows.Forms.NumericUpDown
     $box.Minimum = $Min; $box.Maximum = $Max; $box.Increment = $Step; $box.DecimalPlaces = $Decimals
-    $n = [decimal]::Parse((Get-GeneralValue $script:text $Key $Default), [Globalization.CultureInfo]::InvariantCulture)
+    $n = [decimal]::Parse((Get-GeneralValue $script:text $Key $Default), [Globalization.CultureInfo]::InvariantCulture) * $DisplayScale
     $box.Value = [Math]::Max($Min, [Math]::Min($Max, $n)); $box.SetBounds(526, 69, 90, 25); $box.BackColor = [Drawing.Color]::FromArgb(248, 249, 253)
     $card.Controls.Add($box); $script:controls[$Key] = $box
     $slider = New-Object Windows.Forms.TrackBar
     $slider.SetBounds(15, 65, 495, 36); $slider.Minimum = [int]($Min * $Factor); $slider.Maximum = [int]($Max * $Factor)
     $slider.TickStyle = 'None'; $slider.SmallChange = [Math]::Max(1, [int]($Step * $Factor)); $slider.LargeChange = [Math]::Max(1, [int](10 * $Step * $Factor))
     $slider.Value = [int]($box.Value * $Factor); $slider.BackColor = $script:white
-    $slider.Tag = @{ Box = $box; Factor = $Factor }; $box.Tag = @{ Slider = $slider; Factor = $Factor }
+    $slider.Tag = @{ Box = $box; Factor = $Factor }; $box.Tag = @{ Slider = $slider; Factor = $Factor; DisplayScale = $DisplayScale }
     $slider.Add_ValueChanged({ $this.Tag.Box.Value = [decimal]$this.Value / $this.Tag.Factor })
     $box.Add_ValueChanged({ $v = [int]($this.Value * $this.Tag.Factor); if ($this.Tag.Slider.Value -ne $v) { $this.Tag.Slider.Value = $v } })
     $card.Controls.Add($slider)
@@ -94,7 +94,7 @@ Add-Check 'Игры и звук' 'auto_xbox' 'Автоматически вкл�
 Add-Number 'Игры и звук' 'auto_wait' 'Время до смены режима, сек.' 'Считается только время, когда вы пользуетесь геймпадом.' 5 600 5 0 '50' 1
 Add-Check 'Игры и звук' 'simulated_haptics' 'Добавлять вибрацию от звуков игры' 'В режимах Xbox и PS4 дополняет обычную вибрацию игры.' 'yes'
 Add-Number 'Игры и звук' 'sensitivity' 'Чувствительность вибрации к звуку' 'Чем выше значение, тем чаще звуки вызывают сильную вибрацию.' 1 10 1 0 '5' 1
-Add-Number 'Игры и звук' 'speaker' 'Дополнительная громкость динамика' '1,0 — как в игре; 2,0 — вдвое громче; 0 — без звука.' 0 10 0.1 1 '1' 10
+Add-Number 'Игры и звук' 'speaker' 'Громкость динамика геймпада, %' '100% — как в игре; 200% — вдвое громче; 0% — без звука.' 0 1000 10 0 '1' 1 100
 Add-Check 'Игры и звук' 'max_controller_volume' 'Не снижать громкость по команде игры' 'Использовать максимальный уровень, даже если игра его уменьшает.' 'no'
 Add-Check 'Игры и звук' 'shake' 'Менять режим, встряхнув геймпад' 'Переключает Xbox → PS4 → PS5 и запоминает выбор для игры.' 'yes'
 Add-Check 'Игры и звук' 'voice' 'Голосовые подсказки геймпада' 'Объявлять смену режима и предупреждать о низком заряде.' 'yes'
@@ -130,7 +130,7 @@ $save.Add_Click({
                 if ([string]$control.Checked -ne $initial[$key]) { $values[$key] = if ($control.Checked) { 'yes' } else { 'no' } }
             } else {
                 $value = $control.Value.ToString([Globalization.CultureInfo]::InvariantCulture)
-                if ($value -ne $initial[$key]) { $values[$key] = $value }
+                if ($value -ne $initial[$key]) { $values[$key] = ($control.Value / $control.Tag.DisplayScale).ToString([Globalization.CultureInfo]::InvariantCulture) }
             }
         }
         if ($values.Count -eq 0) { $status.Text = 'Нет изменений для сохранения.'; return }
@@ -159,8 +159,10 @@ if ($SmokeTest) {
             $nav['Основное'].PerformClick()
             $controls['light_brightness'].Value = 16
             if ($controls['light_brightness'].Tag.Slider.Value -ne 16) { throw 'Ползунок не обновился.' }
+            $controls['speaker'].Value = 120
             $save.PerformClick()
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'light_brightness' '') -ne '16') { throw 'Значение не сохранилось.' }
+            if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'speaker' '') -ne '1.2') { throw 'Громкость динамика сохранена неверно.' }
         } catch { $script:smokeFailure = $_.Exception.Message }
         $form.Close()
     })
