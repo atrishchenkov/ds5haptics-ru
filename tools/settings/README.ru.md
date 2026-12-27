@@ -2,7 +2,7 @@
 
 Отдельное окно для существующей установки ds5haptics. Не заменяет программу и её локализацию. Использует Windows PowerShell и Windows Forms, входящие в Windows.
 
-Для стандартной установки в `C:\ds5haptics` откройте `Settings.cmd` двойным щелчком. Для другого расположения укажите путь к файлу настроек:
+Для запуска без окна консоли откройте `Settings.vbs` рядом с `ds5haptics.exe`. Кнопка в меню приложения использует тот же способ. Для запуска с нестандартным расположением файла настроек:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini
@@ -16,4 +16,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Se
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\Settings.ps1 -SelfTest
+```
+
+Проверка окна, разделов и сохранения на временной копии конфигурации:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini -SmokeTest
 ```
