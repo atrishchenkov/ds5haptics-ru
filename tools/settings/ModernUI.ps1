@@ -123,6 +123,8 @@ foreach ($key in $controls.Keys) {
 }
 $save.Add_Click({
     try {
+        # Commit text typed into a number field before comparing or saving it.
+        if (-not $form.ValidateChildren()) { throw 'Проверьте введённые значения.' }
         $values = [ordered]@{}
         foreach ($key in $controls.Keys) {
             $control = $controls[$key]
@@ -160,11 +162,16 @@ if ($SmokeTest) {
             $controls['light_brightness'].Value = 16
             if ($controls['light_brightness'].Tag.Slider.Value -ne 16) { throw 'Ползунок не обновился.' }
             $controls['speaker'].Value = 120
-            $controls['haptics'].Value = 85
+            $controls['haptics'].Focus() | Out-Null
+            $controls['haptics'].Text = '85'
+            $oldSaver = $controls['battery_saver'].Checked
+            $controls['battery_saver'].Checked = -not $oldSaver
             $save.PerformClick()
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'light_brightness' '') -ne '16') { throw 'Значение не сохранилось.' }
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'speaker' '') -ne '1.2') { throw 'Громкость динамика сохранена неверно.' }
             if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'haptics' '') -ne '0.85') { throw 'Сила вибрации сохранена неверно.' }
+            $wantSaver = if ($oldSaver) { 'no' } else { 'yes' }
+            if ((Get-GeneralValue ([IO.File]::ReadAllText($IniPath, [Text.Encoding]::UTF8)) 'battery_saver' '') -ne $wantSaver) { throw 'Настройка экономии заряда не сохранилась.' }
         } catch { $script:smokeFailure = $_.Exception.Message }
         $form.Close()
     })
