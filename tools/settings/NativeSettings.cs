@@ -122,324 +122,6 @@ internal static class NativeSettings
     }
 }
 
-internal static class IniHelper
-{
-    static readonly Regex SectionRegex = new Regex(@"(?ims)^[ \t]*\[([^\r\n\]]+)\][^\r\n]*(?:\r?\n|$)(.*?)(?=^[ \t]*\[|\z)", RegexOptions.Compiled);
-
-    public static string GetGeneralValue(string text, string key, string fallback)
-    {
-        string result = fallback;
-        foreach (Match sec in SectionRegex.Matches(text))
-        {
-            if (!sec.Groups[1].Value.Trim().Equals("general", StringComparison.OrdinalIgnoreCase)) continue;
-            var matches = Regex.Matches(sec.Groups[2].Value, @"(?im)^[ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*([^\r\n#;]*)");
-            if (matches.Count > 0) result = matches[matches.Count - 1].Groups[1].Value.Trim();
-        }
-        return result;
-    }
-
-    public static string SetGeneralValues(string text, Dictionary<string, string> updates)
-    {
-        var matches = SectionRegex.Matches(text);
-        var generalMatches = new List<Match>();
-        foreach (Match m in matches)
-            if (m.Groups[1].Value.Trim().Equals("general", StringComparison.OrdinalIgnoreCase)) generalMatches.Add(m);
-        if (generalMatches.Count == 0) throw new InvalidDataException("В файле нет раздела [general].");
-
-        string newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        string result = text;
-
-        foreach (var kv in updates)
-        {
-            var curGenerals = new List<Match>();
-            foreach (Match m in SectionRegex.Matches(result))
-                if (m.Groups[1].Value.Trim().Equals("general", StringComparison.OrdinalIgnoreCase)) curGenerals.Add(m);
-
-            Match targetSec = null;
-            Match targetLine = null;
-            for (int i = curGenerals.Count - 1; i >= 0; i--)
-            {
-                var km = Regex.Matches(curGenerals[i].Groups[2].Value, @"(?im)^([ \t]*" + Regex.Escape(kv.Key) + @"[ \t]*=[ \t]*)([^\r\n]*)");
-                if (km.Count > 0)
-                {
-                    targetSec = curGenerals[i];
-                    targetLine = km[km.Count - 1];
-                    break;
-                }
-            }
-
-            if (targetSec != null && targetLine != null)
-            {
-                Group bodyGrp = targetSec.Groups[2];
-                string body = bodyGrp.Value;
-                var comment = Regex.Match(targetLine.Groups[2].Value, @"(\s+[#;].*)$");
-                string line = targetLine.Groups[1].Value + kv.Value + (comment.Success ? comment.Value : "");
-                body = body.Remove(targetLine.Index, targetLine.Length).Insert(targetLine.Index, line);
-                result = result.Substring(0, bodyGrp.Index) + body + result.Substring(bodyGrp.Index + bodyGrp.Length);
-            }
-            else
-            {
-                Match sec = curGenerals[curGenerals.Count - 1];
-                Group bodyGrp = sec.Groups[2];
-                string body = bodyGrp.Value;
-                if (body.Length > 0 && !body.EndsWith("\n")) body += newline;
-                body += kv.Key + " = " + kv.Value + newline;
-                result = result.Substring(0, bodyGrp.Index) + body + result.Substring(bodyGrp.Index + bodyGrp.Length);
-            }
-        }
-        return result;
-    }
-
-    public static List<string> ListGameSections(string text)
-    {
-        var list = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match sec in SectionRegex.Matches(text))
-        {
-            string name = sec.Groups[1].Value.Trim();
-            if (name.Equals("general", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(name)) continue;
-            if (seen.Add(name)) list.Add(name);
-        }
-        return list;
-    }
-
-    public static string GetSectionValue(string text, string section, string key, string fallback)
-    {
-        string result = fallback;
-        foreach (Match sec in SectionRegex.Matches(text))
-        {
-            if (!sec.Groups[1].Value.Trim().Equals(section, StringComparison.OrdinalIgnoreCase)) continue;
-            var matches = Regex.Matches(sec.Groups[2].Value, @"(?im)^[ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*([^\r\n#;]*)");
-            if (matches.Count > 0) result = matches[matches.Count - 1].Groups[1].Value.Trim();
-        }
-        return result;
-    }
-
-    public static string UpsertSection(string text, string section, Dictionary<string, string> values)
-    {
-        string newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        string result = text;
-        Match found = null;
-        foreach (Match sec in SectionRegex.Matches(result))
-            if (sec.Groups[1].Value.Trim().Equals(section, StringComparison.OrdinalIgnoreCase)) found = sec;
-
-        if (found == null)
-        {
-            if (result.Length > 0 && !result.EndsWith("\n")) result += newline;
-            result += newline + "[" + section + "]" + newline;
-            foreach (var kv in values)
-                if (kv.Value != null) result += kv.Key + " = " + kv.Value + newline;
-            return result;
-        }
-
-        Group bodyGrp = found.Groups[2];
-        string body = bodyGrp.Value;
-        foreach (var kv in values)
-        {
-            var km = Regex.Matches(body, @"(?im)^([ \t]*" + Regex.Escape(kv.Key) + @"[ \t]*=[ \t]*)([^\r\n]*)(\r?\n|$)");
-            if (kv.Value == null)
-            {
-                for (int i = km.Count - 1; i >= 0; i--)
-                    body = body.Remove(km[i].Index, km[i].Length);
-            }
-            else if (km.Count > 0)
-            {
-                Match m = km[km.Count - 1];
-                var comment = Regex.Match(m.Groups[2].Value, @"(\s+[#;].*)$");
-                string line = m.Groups[1].Value + kv.Value + (comment.Success ? comment.Value : "") + m.Groups[3].Value;
-                body = body.Remove(m.Index, m.Length).Insert(m.Index, line);
-            }
-            else
-            {
-                if (body.Length > 0 && !body.EndsWith("\n")) body += newline;
-                body += kv.Key + " = " + kv.Value + newline;
-            }
-        }
-        return result.Substring(0, bodyGrp.Index) + body + result.Substring(bodyGrp.Index + bodyGrp.Length);
-    }
-
-    public static string DeleteSection(string text, string section)
-    {
-        string result = text;
-        var matches = SectionRegex.Matches(result);
-        for (int i = matches.Count - 1; i >= 0; i--)
-        {
-            if (matches[i].Groups[1].Value.Trim().Equals(section, StringComparison.OrdinalIgnoreCase))
-                result = result.Remove(matches[i].Index, matches[i].Length);
-        }
-        return result;
-    }
-
-    public static void WriteAtomic(string path, string content, bool utf8Bom)
-    {
-        string tmp = path + ".tmp";
-        var enc = new UTF8Encoding(utf8Bom);
-        File.WriteAllText(tmp, content, enc);
-        for (int attempt = 0; attempt < 5; attempt++)
-        {
-            try
-            {
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
-                return;
-            }
-            catch (IOException)
-            {
-                if (attempt == 4)
-                {
-                    File.Copy(tmp, path, true);
-                    try { File.Delete(tmp); } catch { }
-                    return;
-                }
-                Thread.Sleep(60);
-            }
-        }
-    }
-}
-
-internal sealed class ChoiceItem
-{
-    public readonly string Value;
-    public readonly string Label;
-    public ChoiceItem(string value, string label) { Value = value; Label = label; }
-    public override string ToString() { return Label; }
-}
-
-// Современная карточка со скруглённой рамкой
-internal sealed class ModernCard : Panel
-{
-    public Color FillColor = Color.FromArgb(26, 34, 52);
-    public Color BorderColor = Color.FromArgb(40, 52, 78);
-    public int Radius = 10;
-
-    public ModernCard()
-    {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var path = RoundPath(rect, Radius))
-        using (var br = new SolidBrush(Enabled ? FillColor : Color.FromArgb(20, 26, 40)))
-        using (var pen = new Pen(Enabled ? BorderColor : Color.FromArgb(30, 38, 56), 1))
-        {
-            e.Graphics.FillPath(br, path);
-            e.Graphics.DrawPath(pen, path);
-        }
-    }
-
-    public static GraphicsPath RoundPath(Rectangle r, int rad)
-    {
-        int d = Math.Max(2, rad * 2);
-        var gp = new GraphicsPath();
-        gp.AddArc(r.X, r.Y, d, d, 180, 90);
-        gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        gp.CloseFigure();
-        return gp;
-    }
-}
-
-// Современный тумблер в стиле Windows 11 / PS5
-internal sealed class ToggleSwitch : Control
-{
-    bool isChecked;
-    public event EventHandler CheckedChanged;
-
-    public bool Checked
-    {
-        get { return isChecked; }
-        set
-        {
-            if (isChecked == value) return;
-            isChecked = value;
-            Invalidate();
-            if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
-        }
-    }
-
-    public ToggleSwitch()
-    {
-        DoubleBuffered = true;
-        Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
-        BackColor = Color.Transparent;
-    }
-
-    protected override void OnClick(EventArgs e)
-    {
-        if (!Enabled) return;
-        Checked = !Checked;
-        base.OnClick(e);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        int availW = Math.Max(24, Width - 6);
-        int availH = Math.Max(14, Height - 6);
-        int h = Math.Min(availH, Math.Max(14, (int)Math.Round(availW * 0.56)));
-        int w = Math.Min(availW, (int)Math.Round(h * 1.85));
-        int tx = (Width - w) / 2;
-        int ty = (Height - h) / 2;
-        var track = new Rectangle(tx, ty, w, h);
-        Color onCol = Enabled ? Color.FromArgb(79, 124, 255) : Color.FromArgb(55, 76, 130);
-        Color offCol = Enabled ? Color.FromArgb(56, 70, 98) : Color.FromArgb(36, 44, 62);
-        using (var gp = ModernCard.RoundPath(track, h / 2))
-        using (var br = new SolidBrush(isChecked ? onCol : offCol))
-        {
-            e.Graphics.FillPath(br, gp);
-        }
-        int pad = Math.Max(3, h / 7);
-        int knob = h - pad * 2;
-        int kx = isChecked ? (track.Right - pad - knob) : (track.Left + pad);
-        using (var kbr = new SolidBrush(Enabled ? Color.White : Color.FromArgb(150, 160, 178)))
-        {
-            e.Graphics.FillEllipse(kbr, kx, track.Top + pad, knob, knob);
-        }
-    }
-}
-
-// Цветная шкала заряда (зелёный / жёлтый / красный)
-internal sealed class BatteryBar : Control
-{
-    public int Percent = -1;
-    public bool Charging;
-
-    public BatteryBar()
-    {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
-        BackColor = Color.Transparent;
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var bg = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var gp = ModernCard.RoundPath(bg, Height / 2))
-        using (var br = new SolidBrush(Color.FromArgb(34, 44, 68)))
-            e.Graphics.FillPath(br, gp);
-
-        if (Percent >= 0)
-        {
-            Color col = Percent <= 20 ? Color.FromArgb(239, 68, 68)
-                      : Percent <= 50 ? Color.FromArgb(245, 158, 11)
-                      : Color.FromArgb(34, 197, 94);
-            int fw = Math.Max(Height, (int)Math.Round((Width - 1) * Math.Max(0, Math.Min(100, Percent)) / 100.0));
-            var fg = new Rectangle(0, 0, Math.Min(Width - 1, fw), Height - 1);
-            using (var gp = ModernCard.RoundPath(fg, Height / 2))
-            using (var br = new SolidBrush(col))
-                e.Graphics.FillPath(br, gp);
-        }
-    }
-}
-
 internal sealed class SettingsForm : Form
 {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -633,6 +315,10 @@ internal sealed class SettingsForm : Form
             }, "ps5");
         AddNumber("Основное", "haptics", "Сила дополнительных эффектов вибрации, %", "100% — обычная сила; 90% — немного слабее; 0% — без эффектов.", 0, 1000, 1, 1, 100);
 
+        AddSectionHeader("Основное", "СТИКИ (АНТИ-ДРИФТ)");
+        AddNumber("Основное", "deadzone_l", "Мёртвая зона левого стика, %", "0% — отключена; 5–12% убирает дрифт с плавным выходом от края зоны.", 0, 25, 1, 0, 1);
+        AddNumber("Основное", "deadzone_r", "Мёртвая зона правого стика, %", "0% — отключена; 5–12% убирает дрифт камеры без рывков.", 0, 25, 1, 0, 1);
+
         AddSectionHeader("Основное", "ПОДСВЕТКА И ПИТАНИЕ");
         AddNumber("Основное", "light_brightness", "Яркость подсветки, %", "0 — выключена; 100 — полная яркость.", 0, 100, 1, 100, 1);
         AddColor("Основное", "light_color", "Свой цвет подсветки", "Заменяет стандартный цвет режима (если не включена подсветка по экрану).");
@@ -662,7 +348,8 @@ internal sealed class SettingsForm : Form
         AddToggle("Игры и звук", "simulated_haptics", "Добавлять вибрацию от звуков игры", "Если выключено — используется только стандартная вибрация игры (максимум автономности).", false);
         AddNumber("Игры и звук", "sensitivity", "Чувствительность к ударам", "1 — только громкие взрывы; 10 — почти любые звуки.", 1, 10, 1, 5, 1);
         AddNumber("Игры и звук", "haptic_ambient", "Фон вибрации (музыка, шаги, мотор), %", "0% — только удары (максимум автономности); 20–30% — лёгкая текстура; 100% — насыщенный фон.", 0, 100, 5, 20, 1);
-        AddToggle("Игры и звук", "touchpad_mouse", "Тачпад как мышь в режиме Xbox", "Свайп — курсор, короткий тап — ЛКМ, двумя пальцами — ПКМ. Нажатие — Back.", true);
+        AddToggle("Игры и звук", "touchpad_mouse", "Тачпад как мышь в режиме Xbox", "Свайп — курсор, 2 пальца — прокрутка, тап — ЛКМ, 2 пальцами — ПКМ. Нажатие — Back.", true);
+        AddNumber("Игры и звук", "touchpad_sensitivity", "Чувствительность курсора тачпада, %", "100% — стандартная скорость; 150–200% — быстрее для больших экранов.", 20, 250, 10, 100, 1);
         AddNumber("Игры и звук", "speaker", "Громкость звука игры в динамике, %", "100% — громкость игры; 200% — усиление вдвое; 0% — без звука игры.", 0, 1000, 1, 1, 100);
         AddToggle("Игры и звук", "max_controller_volume", "Не снижать громкость по команде игры", "Держать максимальный уровень, даже если игра его уменьшает.", false);
         AddToggle("Игры и звук", "shake", "Менять режим встряхиванием геймпада", "Переключает Xbox → PS4 → PS5 и запоминает выбор для игры.", true);
@@ -1562,6 +1249,7 @@ internal sealed class SettingsForm : Form
         SetCardEnabled("auto_wait", IsChecked("auto_xbox"));
         SetCardEnabled("sensitivity", IsChecked("simulated_haptics"));
         SetCardEnabled("haptic_ambient", IsChecked("simulated_haptics"));
+        SetCardEnabled("touchpad_sensitivity", IsChecked("touchpad_mouse"));
         SetCardEnabled("voice_volume", IsChecked("voice"));
         SetCardEnabled("light_rhythm", IsChecked("screen_light"));
         SetCardEnabled("speaker_voices", IsChecked("simulated_speaker"));
@@ -1731,6 +1419,8 @@ internal sealed class SettingsForm : Form
         ((TextBox)controls["light_color"]).Text = "";
         ((NumericUpDown)controls["idle_light_off"]).Value = 0;
         ((NumericUpDown)controls["haptics"]).Value = 100;
+        ((NumericUpDown)controls["deadzone_l"]).Value = 0;
+        ((NumericUpDown)controls["deadzone_r"]).Value = 0;
         ((NumericUpDown)controls["low_battery"]).Value = 15;
         ((ToggleSwitch)controls["battery_saver"]).Checked = true;
         ((ToggleSwitch)controls["auto_presets"]).Checked = true;
@@ -1745,6 +1435,7 @@ internal sealed class SettingsForm : Form
         ((NumericUpDown)controls["trigger_strength"]).Value = 40;
         ((ToggleSwitch)controls["trigger_kick"]).Checked = false;
         ((ToggleSwitch)controls["touchpad_mouse"]).Checked = true;
+        ((NumericUpDown)controls["touchpad_sensitivity"]).Value = 100;
         ((NumericUpDown)controls["speaker"]).Value = 100;
         ((ToggleSwitch)controls["max_controller_volume"]).Checked = false;
         ((ToggleSwitch)controls["shake"]).Checked = true;
@@ -1774,188 +1465,5 @@ internal sealed class SettingsForm : Form
         ((NumericUpDown)controls["speaker"]).Value = 120;
         ((ToggleSwitch)controls["battery_saver"]).Checked = false;
         SelectComboValue((ComboBox)controls["auto_mode"], "ps4");
-    }
-}
-
-internal sealed class SteamNoticeForm : Form
-{
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
-    readonly string ini;
-    readonly float dpiScale;
-    readonly ToggleSwitch dontShowAgain;
-    readonly Button closeSteamBtn;
-    readonly Label steamStateLbl;
-
-    int S(int px) { return (int)Math.Round(px * dpiScale); }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        try { int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)); } catch { }
-    }
-
-    internal SteamNoticeForm(string iniPath, string capturePath)
-    {
-        ini = iniPath;
-        using (var g = CreateGraphics()) { dpiScale = Math.Max(1.0f, g.DpiX / 96.0f); }
-
-        Color bg = Color.FromArgb(15, 20, 32);
-        Color cardBg = Color.FromArgb(26, 34, 52);
-        Color borderCol = Color.FromArgb(40, 52, 78);
-        Color ink = Color.FromArgb(241, 245, 249);
-        Color muted = Color.FromArgb(148, 163, 184);
-        Color accent = Color.FromArgb(79, 124, 255);
-        Color warnCol = Color.FromArgb(245, 158, 11);
-        Color okCol = Color.FromArgb(52, 211, 153);
-
-        AutoScaleMode = AutoScaleMode.None;
-        DoubleBuffered = true;
-        Text = "ds5haptics — Steam Input";
-        StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        TopMost = true;
-        ClientSize = new Size(S(540), S(412));
-        BackColor = bg;
-        ForeColor = ink;
-        Font = new Font("Segoe UI", 9.5f);
-
-        var title = new Label
-        {
-            Text = "Важно: Steam Input может перехватывать геймпад",
-            Bounds = new Rectangle(S(24), S(20), S(492), S(30)),
-            ForeColor = ink, Font = new Font("Segoe UI", 13, FontStyle.Bold)
-        };
-        Controls.Add(title);
-
-        bool steamRunning = IsSteamRunning();
-        steamStateLbl = new Label
-        {
-            Text = steamRunning ? "●  Steam сейчас запущен в фоне" : "●  Steam сейчас не запущен",
-            Bounds = new Rectangle(S(24), S(54), S(320), S(22)),
-            ForeColor = steamRunning ? warnCol : okCol,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
-        };
-        Controls.Add(steamStateLbl);
-
-        closeSteamBtn = new Button
-        {
-            Text = "Закрыть Steam",
-            Bounds = new Rectangle(S(386), S(50), S(130), S(28)),
-            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 52, 78), ForeColor = ink,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Cursor = Cursors.Hand,
-            Visible = steamRunning
-        };
-        closeSteamBtn.FlatAppearance.BorderSize = 0;
-        closeSteamBtn.Click += (s, e) => ShutdownSteam();
-        Controls.Add(closeSteamBtn);
-
-        var card = new ModernCard
-        {
-            Bounds = new Rectangle(S(24), S(88), S(492), S(214)),
-            FillColor = cardBg, BorderColor = borderCol, Radius = S(10), BackColor = bg
-        };
-        Controls.Add(card);
-
-        var info = new Label
-        {
-            Text = "Если включена система ввода Steam, она перехватывает виртуальный DualSense, сбрасывает динамик и отключает родную гаптику и курки.\n\n" +
-                   "Как отключить в Steam (Настройки → Контроллер):\n" +
-                   "  1. Поддержка контроллеров PlayStation — Отключено\n" +
-                   "  2. Поддержка контроллеров Xbox — Выкл\n" +
-                   "  3. Раскладка для рабочего стола — Отключить Steam Input\n\n" +
-                   "Для игр с нативным DualSense (например, Helldivers 2) это также рекомендуется разработчиками.",
-            Bounds = new Rectangle(S(16), S(14), S(460), S(190)),
-            ForeColor = Color.FromArgb(215, 224, 238),
-            BackColor = Color.Transparent,
-            Font = new Font("Segoe UI", 9.2f)
-        };
-        card.Controls.Add(info);
-
-        dontShowAgain = new ToggleSwitch { Bounds = new Rectangle(S(24), S(316), S(48), S(28)) };
-        Controls.Add(dontShowAgain);
-        var dontLbl = new Label
-        {
-            Text = "Больше не показывать это окно при запуске",
-            Bounds = new Rectangle(S(80), S(320), S(320), S(22)),
-            ForeColor = muted, Font = new Font("Segoe UI", 9.2f), Cursor = Cursors.Hand
-        };
-        dontLbl.Click += (s, e) => dontShowAgain.Checked = !dontShowAgain.Checked;
-        Controls.Add(dontLbl);
-
-        var closeBtn = new Button
-        {
-            Text = "Понятно, закрыть",
-            Bounds = new Rectangle(S(360), S(356), S(156), S(36)),
-            FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Cursor = Cursors.Hand
-        };
-        closeBtn.FlatAppearance.BorderSize = 0;
-        closeBtn.Click += (s, e) => Close();
-        Controls.Add(closeBtn);
-        AcceptButton = closeBtn;
-        CancelButton = closeBtn;
-
-        if (!string.IsNullOrEmpty(capturePath))
-        {
-            var t = new System.Windows.Forms.Timer { Interval = 250 };
-            Shown += (s, e) => t.Start();
-            t.Tick += (s, e) =>
-            {
-                t.Stop();
-                using (var bmp = new Bitmap(Width, Height))
-                {
-                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
-                    bmp.Save(capturePath, ImageFormat.Png);
-                }
-                Close();
-            };
-        }
-    }
-
-    static bool IsSteamRunning()
-    {
-        try { return Process.GetProcessesByName("steam").Length > 0; }
-        catch { return false; }
-    }
-
-    void ShutdownSteam()
-    {
-        try
-        {
-            var procs = Process.GetProcessesByName("steam");
-            if (procs.Length > 0)
-            {
-                string exe = null;
-                try { exe = procs[0].MainModule.FileName; } catch { }
-                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
-                    Process.Start(new ProcessStartInfo(exe, "-shutdown") { UseShellExecute = false, CreateNoWindow = true });
-                else
-                    foreach (var p in procs) try { p.CloseMainWindow(); } catch { }
-            }
-            steamStateLbl.Text = "●  Команда закрытия Steam отправлена";
-            steamStateLbl.ForeColor = Color.FromArgb(52, 211, 153);
-            closeSteamBtn.Enabled = false;
-        }
-        catch { }
-    }
-
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        if (dontShowAgain.Checked && File.Exists(ini))
-        {
-            try
-            {
-                byte[] bytes = File.ReadAllBytes(ini);
-                bool bom = bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
-                string text = File.ReadAllText(ini, Encoding.UTF8);
-                string updated = IniHelper.SetGeneralValues(text, new Dictionary<string, string> { { "steam_notice", "no" } });
-                IniHelper.WriteAtomic(ini, updated, bom);
-            }
-            catch { }
-        }
-        base.OnFormClosing(e);
     }
 }

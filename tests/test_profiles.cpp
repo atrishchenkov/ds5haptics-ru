@@ -101,7 +101,7 @@ int main() {
         auto d = ds5::ProfileSet::parse(ds5::kDefaultIniEs);
         CHECK(d.voice && d.restoreAudio && d.autoXbox && d.autoMode == ds5::kModeXbox, "valores nuevos por defecto (es)");
         auto e = ds5::ProfileSet::parse(ds5::kDefaultIniEn);
-        CHECK(e.voice && e.restoreAudio && e.autoMode == ds5::kModeXbox, "valores nuevos por defecto (en)");
+        CHECK(!e.voice && e.restoreAudio && e.autoMode == ds5::kModeXbox, "valores nuevos por defecto (en)");
         auto f = ds5::ProfileSet::parse("[general]\nvoz = no\nrestaurar_audio = no\nmodo_automatico = ps4\nidioma = argento\n");
         CHECK(!f.voice && !f.restoreAudio && f.autoMode == ds5::kModePs4 && f.autoXbox && f.language == 2, "claves nuevas en español");
         auto g = ds5::ProfileSet::parse("[general]\nvoice = no\nrestore_audio = yes\nauto_mode = no\n");
@@ -123,6 +123,38 @@ int main() {
     CHECK(std::fabs(ds5::softGain(0.05f, 3) - 0.15f) < 0.002f, "bajo x3 = %.4f", ds5::softGain(0.05f, 3));
     CHECK(ds5::softGain(0.9f, 3) < 1.0f && ds5::softGain(0.9f, 3) > 0.99f, "fuerte limitado");
     CHECK(ds5::softGain(-0.5f, 1) == -0.5f && ds5::softGain(0.5f, 0.5f) == 0.25f, "sin ganancia / atenuar");
+
+    // Nuevas opciones: cascada PS5->PS4->Xbox, gatillos, deadzones, touchpad, auto_presets, steam_notice
+    {
+        auto ps = ds5::ProfileSet::parse(
+            "[general]\n"
+            "auto_mode = auto\n"
+            "trigger_l = resistance\n"
+            "trigger_r = weapon\n"
+            "trigger_strength = 35\n"
+            "deadzone_l = 8\n"
+            "deadzone_r = 12\n"
+            "touchpad_sensitivity = 150\n"
+            "idle_light_off = 5\n"
+            "steam_notice = no\n"
+            "auto_presets = yes\n"
+            "[darksouls]\n"
+            "deadzone_r = 4\n"
+            "trigger_r = hair\n");
+        CHECK(ps.autoMode == ds5::kAutoCascade && ps.autoXbox, "auto_mode=auto -> kAutoCascade");
+        CHECK(ps.general.triggerL == ds5::kTrigResistance && ps.general.triggerR == ds5::kTrigWeapon, "gatillos general");
+        CHECK(ps.general.triggerStrength == 35, "trigger_strength");
+        CHECK(ps.general.deadzoneL == 8 && ps.general.deadzoneR == 12, "deadzones general");
+        CHECK(ps.touchpadSensitivity == 150, "touchpad_sensitivity");
+        CHECK(ps.idleLightOffMin == 5 && !ps.steamNotice, "idle_light_off y steam_notice");
+
+        auto ds = ps.resolve("DarkSoulsIII.exe");
+        CHECK(ds.deadzoneL == 8 && ds.deadzoneR == 4, "override deadzone por juego");
+        CHECK(ds.triggerR == ds5::kTrigHair, "override manual vence al auto_preset");
+        auto txr = ps.resolve("TokyoXtremeRacer-Win64-Shipping.exe");
+        CHECK(txr.autoPresetGenre != nullptr, "auto_preset detecta Tokyo Xtreme Racer");
+    }
+
     if (!failures) std::printf("OK: perfiles por juego y limitador correctos\n");
     return failures ? 1 : 0;
 }

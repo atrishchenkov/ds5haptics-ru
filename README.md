@@ -59,7 +59,7 @@ Windows and forwards everything the game sends to the real controller over Bluet
 
 1. Pair the DualSense in *Settings > Bluetooth & devices* and leave it on.
 2. Download the latest zip from **[Releases](../../releases/latest)** and unzip it.
-3. Double-click **`instalar.bat`** (asks for administrator rights). It downloads and installs
+3. Double-click **`install.bat`** (asks for administrator rights). It downloads and installs
    usbip-win2 and HidHide, sets everything up and enables start with Windows.
 4. Restart the PC. Done: the controller icon shows up next to the clock.
 
@@ -81,7 +81,7 @@ Windows and forwards everything the game sends to the real controller over Bluet
   `light_rhythm = yes`, pulses with the game's hits.
 - **Closed it with *Exit*?** Open it again from the **Start menu > ds5haptics** (or double click
   `C:\ds5haptics\ds5haptics.exe`). No need to restart the PC.
-- **Profiles:** `C:\ds5haptics\perfiles.bat` opens `ds5haptics.ini`:
+- **Profiles:** open **Settings** from the tray icon (or edit `ds5haptics.ini` directly):
   ```ini
   [gamename]            ; part of the game's .exe name
   speaker = 3           ; extra controller speaker volume
@@ -124,7 +124,7 @@ Windows and forwards everything the game sends to the real controller over Bluet
   it back by itself (`restore_audio = yes`); if not, choose your speakers in the sound settings.
 - **PlayStation button icons:** PS4 mode only shows them in games that support the DualShock 4
   natively. Some games (like RDR2 on PC) don't, and need a mod for that.
-- **Uninstall:** run `C:\ds5haptics\desinstalar.bat`, then uninstall *USBip* and *HidHide*.
+- **Uninstall:** run `C:\ds5haptics\uninstall.bat`, then uninstall *USBip* and *HidHide*.
 
 ## Support the project
 
@@ -198,7 +198,7 @@ y el parlante, en PC, solo funcionan por cable. ds5haptics crea en Windows un **
 
 1. Emparejá el DualSense por Bluetooth en *Configuración > Bluetooth y dispositivos* y dejalo prendido.
 2. Bajá el zip de la última versión en **[Releases](../../releases/latest)** y descomprimilo.
-3. Hacé doble clic en **`instalar.bat`** (pide permisos de administrador). Baja e instala
+3. Hacé doble clic en **`install.bat`** (pide permisos de administrador). Baja e instala
    usbip-win2 y HidHide, configura todo y activa el inicio con Windows.
 4. Reiniciá la PC. Listo: aparece el ícono del mando junto al reloj.
 
@@ -220,7 +220,7 @@ y el parlante, en PC, solo funcionan por cable. ds5haptics crea en Windows un **
   `luz_ritmo = si`, late con los golpes del juego.
 - **¿Lo cerraste con *Salir*?** Se vuelve a abrir desde el **menú Inicio > ds5haptics** (o con doble
   clic en `C:\ds5haptics\ds5haptics.exe`). No hace falta reiniciar la PC.
-- **Perfiles:** `C:\ds5haptics\perfiles.bat` abre `ds5haptics.ini`. Ejemplo:
+- **Perfiles:** abrí **Configuración** desde el ícono de la bandeja (o editá `ds5haptics.ini`). Ejemplo:
   ```ini
   [nombredeljuego]      ; parte del nombre del .exe
   parlante = 3          ; volumen extra del parlante del mando
@@ -324,7 +324,7 @@ admiten y necesitan un mod para mostrar esos íconos.
 <details>
 <summary><b>¿Cómo lo desinstalo?</b></summary>
 
-Ejecutá `C:\ds5haptics\desinstalar.bat`, y desinstalá *USBip* y *HidHide* desde
+Ejecutá `C:\ds5haptics\uninstall.bat`, y desinstalá *USBip* y *HidHide* desde
 *Configuración > Aplicaciones*.
 </details>
 

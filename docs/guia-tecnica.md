@@ -45,7 +45,7 @@ Configuración > Personalización > Barra de tareas > Otros iconos de la bandeja
 
 ### Perfiles por juego (volumen del parlante y háptica)
 
-Ejecutá **`perfiles.bat`** (o `ds5haptics config`): abre `ds5haptics.ini` en el Bloc de notas.
+Abrí **Configuración** en la bandeja (o `ds5haptics config`): edita `ds5haptics.ini`.
 
 ```
 [general]
@@ -165,7 +165,7 @@ anda en cualquier modo, incluso xbox y ps4. Responde como DSX, por si el mod lo 
 ### Armar el respaldo (una vez, con internet)
 
 1. Compilá con `build.bat` (que diga "Compilado CON soporte de parlante").
-2. Ejecutá **`preparar-respaldo.bat`**. Baja los instaladores oficiales de usbip-win2 y
+2. Ejecutá **`make-backup.bat`**. Baja los instaladores oficiales de usbip-win2 y
    HidHide (carpeta `instaladores\`) y el código de libopus (carpeta `deps\`), y arma
    **`ds5haptics-respaldo.zip`** en la carpeta de arriba, con todo, incluido tu `ds5haptics.exe`.
 3. Guardá ese zip en un pendrive o en la nube. Podés borrar todas las versiones anteriores.
@@ -173,7 +173,7 @@ anda en cualquier modo, incluso xbox y ps4. Responde como DSX, por si el mod lo 
 ### Instalar en una PC nueva o recién formateada (sin internet)
 
 1. Emparejá el DualSense por Bluetooth en Configuración de Windows y dejalo prendido.
-2. Descomprimí `ds5haptics-respaldo.zip` y ejecutá **`instalar.bat`** (pide permisos de administrador).
+2. Descomprimí `ds5haptics-respaldo.zip` y ejecutá **`install.bat`** (pide permisos de administrador).
    - Instala usbip-win2 (asistente: aceptá todo por defecto) y HidHide (silencioso).
    - Copia el programa a `C:\ds5haptics`.
    - Configura HidHide (autoriza el programa y oculta el mando Bluetooth a los juegos).
@@ -181,7 +181,7 @@ anda en cualquier modo, incluso xbox y ps4. Responde como DSX, por si el mod lo 
 3. Reiniciá la PC. Listo: ds5haptics arranca solo.
 
 Si al instalar el mando estaba apagado, o HidHide pide reiniciar primero, ejecutá
-`C:\ds5haptics\configurar-hidhide.bat` con el mando prendido. Para quitar todo: `desinstalar.bat`.
+`C:\ds5haptics\setup-hidhide.bat` con el mando prendido. Para quitar todo: `uninstall.bat`.
 
 No hace falta instalar Visual Studio para usarlo: el `.exe` no depende de nada extra.
 Solo hace falta para recompilar (y con `deps\` presente, sin internet).

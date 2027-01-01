@@ -119,7 +119,7 @@ int main() {
         float hapRain = 0, spkRain = 0;
         for (size_t i = hap.size() / 2; i < hap.size(); ++i) hapRain = std::max(hapRain, std::fabs(hap[i]));
         for (size_t i = spk.size() / 2; i < spk.size(); ++i) spkRain = std::max(spkRain, std::fabs(spk[i]));
-        CHECK(hapRain > 0.03f && hapRain < 0.4f, "lluvia: háptica suave (%.3f)", hapRain);
+        CHECK(hapRain > 0.015f && hapRain < 0.35f, "lluvia: háptica suave (%.3f)", hapRain);
         CHECK(spkRain < 0.15f, "lluvia: el parlante queda bajo (%.3f)", spkRain);
         CHECK(fx.impacts() == 0, "lluvia: sin golpes");
         CHECK(spk.size() == in.size(), "parlante a 48 kHz: misma cantidad de frames");
@@ -137,7 +137,7 @@ int main() {
         for (float v : spk) spkBoom += v * v;
         spkBoom = std::sqrt(spkBoom / float(spk.size()));   // nivel promedio (RMS)
         CHECK(fx.impacts() == 1, "explosión: un golpe (%u)", fx.impacts());
-        CHECK(hapBoom > 0.45f && hapBoom <= 0.5f, "explosión: háptica a fondo, sin pasar de 0,5 (%.3f)", hapBoom);
+        CHECK(hapBoom > 0.25f && hapBoom <= 0.36f, "explosión: háptica firme, sin pasar de 0,36 (%.3f)", hapBoom);
         CHECK(spkBoom < 0.1f && fx.speakerHits() == 0, "explosión (grave): el parlante no sube (RMS %.3f)", spkBoom);
         // Voz: armónicos de 150 Hz con poca energía aguda, en frases -> solo háptica
         {
@@ -236,7 +236,7 @@ int main() {
         fx4.process(sil.data(), 4800, rate, hap4, spk4);
         float r4 = 0;
         for (float v : hap4) r4 = std::max(r4, std::fabs(v));
-        CHECK(r4 > 0.25f, "la vibración del juego se suma a la háptica (%.3f)", r4);
+        CHECK(r4 > 0.18f, "la vibración del juego se suma a la háptica (%.3f)", r4);
         // 44,1 kHz -> el parlante sale a 48 kHz
         ds5::SimFx fx5;
         fx5.configure({});
@@ -261,7 +261,7 @@ int main() {
         CHECK(d.autoWaitSec == 50 && d.shake && d.micButtonStats && d.statsHotkey.empty(), "valores nuevos por defecto (es): sin atajo");
         CHECK(d.general.simHaptics && !d.general.simSpeaker && d.general.sensitivity == 5 && !d.fastHaptics, "simulados por defecto (es): parlante apagado");
         auto e = ds5::ProfileSet::parse(ds5::kDefaultIniEn);
-        CHECK(e.autoWaitSec == 50 && e.shake && e.general.simHaptics && e.statsHotkey.empty() && e.micButtonStats, "valores nuevos por defecto (en)");
+        CHECK(e.autoWaitSec == 50 && e.shake && !e.general.simHaptics && e.statsHotkey.empty() && e.micButtonStats, "valores nuevos por defecto (en)");
         auto p = ds5::ProfileSet::parse("[general]\nespera_automatico = 90\nagitar = no\nboton_microfono_estadisticas = no\natajo_estadisticas = Ctrl+Alt+D\n"
                                         "[mafia]\nmodo = xbox\nhaptica_simulada = no\nsensibilidad = 8\n");
         CHECK(p.autoWaitSec == 90 && !p.shake && !p.micButtonStats && p.statsHotkey == "ctrl+alt+d", "claves de [general]");

@@ -58,6 +58,8 @@ struct ProfileValues {
     int triggerR = kTrigOff;    // пресет R2 в режиме PS4/Xbox
     int triggerStrength = 40;   // 10..100%: сила сопротивления курков
     bool triggerKick = false;   // динамическая отдача в курках при ударах
+    int deadzoneL = 0;          // 0..25%: мёртвая зона левого стика
+    int deadzoneR = 0;          // 0..25%: мёртвая зона правого стика
     int lightColor = -1;        // 0xRRGGBB или -1 (цвет режима по умолчанию)
     const char* autoPresetGenre = nullptr;
 };
@@ -70,6 +72,7 @@ struct Profile {
     int mode = -1;
     int simHaptics = -1, simSpeaker = -1, sensitivity = -1, speakerVoices = -1;
     int hapticAmbient = -1, triggerL = -1, triggerR = -1, triggerKick = -1;
+    int deadzoneL = -1, deadzoneR = -1;
     int lightColor = -2;        // -2 = heredar, -1 = por defecto, >=0 = 0xRRGGBB
 };
 
@@ -86,6 +89,7 @@ struct ProfileSet {
     int lightBrightness = 100;  // brillo de la barra de luz, en % (0 = apagada)
     int idleLightOffMin = 0;    // minutos sin usar el mando para apagar la barra de luz (0 = nunca)
     bool touchpadMouse = true;  // en modo Xbox, el panel táctil mueve el ratón y hace clic con toque
+    int touchpadSensitivity = 100; // 20..250%: чувствительность курсора тачпада
     bool autoPresets = true;    // aplicar automáticamente presetes por género (tiradores, carreras, RPG...)
     bool steamNotice = true;    // mostrar aviso sobre Steam Input al iniciar
     bool screenLight = false;   // la barra de luz toma el color de la pantalla (con un juego abierto)
@@ -150,6 +154,8 @@ struct ProfileSet {
             if (g.triggerL >= 0) v.triggerL = g.triggerL;
             if (g.triggerR >= 0) v.triggerR = g.triggerR;
             if (g.triggerKick >= 0) v.triggerKick = g.triggerKick != 0;
+            if (g.deadzoneL >= 0) v.deadzoneL = g.deadzoneL;
+            if (g.deadzoneR >= 0) v.deadzoneR = g.deadzoneR;
             if (g.lightColor >= -1) v.lightColor = g.lightColor;
             if (matched) *matched = g.match;
             break;   // el primero que coincide
@@ -287,6 +293,14 @@ struct ProfileSet {
                 if (rgb >= -1) { if (inGeneral) ps.general.lightColor = rgb; else if (cur) cur->lightColor = rgb; }
             } else if (key == "touchpad_mouse" || key == "raton_tactil") {
                 if (inGeneral) ps.touchpadMouse = parseBool(val);
+            } else if (key == "touchpad_sensitivity" || key == "sensibilidad_tactil") {
+                if (inGeneral) ps.touchpadSensitivity = std::clamp(std::atoi(val.c_str()), 20, 250);
+            } else if (key == "deadzone_l" || key == "zona_muerta_l") {
+                int n = std::clamp(std::atoi(val.c_str()), 0, 25);
+                if (inGeneral) ps.general.deadzoneL = n; else if (cur) cur->deadzoneL = n;
+            } else if (key == "deadzone_r" || key == "zona_muerta_r") {
+                int n = std::clamp(std::atoi(val.c_str()), 0, 25);
+                if (inGeneral) ps.general.deadzoneR = n; else if (cur) cur->deadzoneR = n;
             } else if (key == "auto_presets" || key == "presetes_automaticos") {
                 if (inGeneral) ps.autoPresets = parseBool(val);
             } else if (key == "steam_notice" || key == "aviso_steam") {

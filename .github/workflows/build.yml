@@ -58,6 +58,24 @@ jobs:
           cmake -S . -B build -A x64 -DDS5_SPEAKER=ON "-DDS5_VERSION=${{ steps.ver.outputs.version }}"
           cmake --build build --config Release
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/settings/build-launcher.ps1 -Force
+      - name: Проверить lang_ru.h и SettingsLauncher --selftest
+        shell: pwsh
+        run: |
+          $lines = Get-Content -LiteralPath 'src/lang_ru.h' -Encoding UTF8
+          $prev = $null; $errs = 0
+          foreach ($l in $lines) {
+            if ($l -match 'tableW') { $prev = $null; continue }
+            if ($l -match '^\s*\{L?"((?:[^"\\]|\\.)*)",') {
+              $k = $Matches[1] -replace '\\n', "`n" -replace '\\r', "`r" -replace '\\"', '"'
+              if ($null -ne $prev -and [string]::CompareOrdinal($prev, $k) -ge 0) { Write-Error "OUT OF ORDER: $prev >= $k"; $errs++ }
+              $prev = $k
+            }
+          }
+          if ($errs -gt 0) { exit 1 }
+          $tmp = Join-Path $env:TEMP 'ci_selftest.ini'
+          [System.IO.File]::WriteAllText($tmp, "[general]`r`nspeaker = 1`r`nhaptics = 1`r`nlight_brightness = 100`r`nbattery_saver = yes`r`nauto_mode = xbox`r`n`r`n[game]`r`nhaptics = 2`r`n", (New-Object System.Text.UTF8Encoding($false)))
+          $p = Start-Process -FilePath '.\SettingsLauncher.exe' -ArgumentList '--selftest', $tmp -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "SettingsLauncher selftest failed with code $($p.ExitCode)" }
       - name: Armar el zip
         shell: pwsh
         run: |
@@ -66,8 +84,8 @@ jobs:
           New-Item -ItemType Directory -Force "$dir/scripts" | Out-Null
           Copy-Item build/Release/ds5haptics.exe $dir
           Copy-Item SettingsLauncher.exe $dir
-          Copy-Item instalar.bat, desinstalar.bat, configurar-hidhide.bat, perfiles.bat, README.md, LICENSE, CREDITS.md $dir
-          Copy-Item scripts/instalar.ps1 "$dir/scripts"
+          Copy-Item install.bat, uninstall.bat, setup-hidhide.bat, update.bat, README.md, LICENSE, CREDITS.md $dir
+          Copy-Item scripts/install.ps1 "$dir/scripts"
           Compress-Archive -Path $dir -DestinationPath "dist/$name.zip"
           "ZIP=dist/$name.zip" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@v4

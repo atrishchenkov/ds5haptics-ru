@@ -18,6 +18,8 @@
 #pragma once
 #include "usbip_server.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -82,6 +84,24 @@ inline void buildLightbarUsbReport(uint8_t out[kUsbOutSize], uint8_t r, uint8_t 
 }
 
 // ------------------------------------------------------ traducción de entradas ----
+
+// Круговая мёртвая зона стиков (deadL/deadR в %, 0..25) с плавным рескейлом от края зоны к 100%.
+inline void applyStickDeadzone(uint8_t ds[64], int deadL, int deadR) {
+    auto fix = [](uint8_t& ax, uint8_t& ay, int pct) {
+        if (pct <= 0) return;
+        const float dz = std::clamp(pct, 0, 25) / 100.0f;
+        const float x = (float(ax) - 127.5f) / 127.5f;
+        const float y = (float(ay) - 127.5f) / 127.5f;
+        const float r = std::sqrt(x * x + y * y);
+        if (r <= dz) { ax = 128; ay = 128; return; }
+        const float nr = std::min(1.0f, (r - dz) / (1.0f - dz));
+        const float k = nr / r;
+        ax = uint8_t(std::clamp(int(std::lround(127.5f + x * k * 127.5f)), 0, 255));
+        ay = uint8_t(std::clamp(int(std::lround(127.5f + y * k * 127.5f)), 0, 255));
+    };
+    fix(ds[1], ds[2], deadL);
+    fix(ds[3], ds[4], deadR);
+}
 
 // DualSense USB (0x01, 64 bytes) -> DualShock 4 USB (0x01, 64 bytes)
 inline void dualSenseToDs4(const uint8_t ds[64], uint8_t out[64], uint8_t counter) {

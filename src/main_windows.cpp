@@ -70,9 +70,18 @@ extern "C" {
 #include "ambient_color.h"
 #include "screen_capture.h"
 #include "start_menu.h"
+#include "hid_device.h"
+#include "touchpad_mouse.h"
+#include "status_share.h"
 
 using ds5::tr;
 using ds5::tra;
+using ds5::DeviceInfo;
+using ds5::HidDevice;
+using ds5::PreciseClock;
+using ds5::enumerateDualSense;
+using ds5::TouchpadMouse;
+using ds5::LiveStatusShare;
 
 #ifndef DS5_VERSION
 #define DS5_VERSION "dev"   // GitHub Actions lo reemplaza por la versión publicada (ej. v1.0.0)
@@ -127,252 +136,6 @@ static std::string lastErr() {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     return s;
 }
-
-// ------------------------------------------------------------------ HID ----
-
-struct DeviceInfo {
-    std::wstring path;
-    USHORT vid = 0, pid = 0;
-    std::wstring product;
-    bool bluetooth = false;
-    USHORT inLen = 0, outLen = 0, featLen = 0;
-    std::wstring instanceId;   // ruta de instancia (la que usa HidHide)
-};
-
-static bool isDualSense(USHORT vid, USHORT pid) {
-    return vid == 0x054C && (pid == 0x0CE6 || pid == 0x0DF2);  // DualSense / DualSense Edge
-}
-
-static std::vector<DeviceInfo> enumerateDualSense() {
-    std::vector<DeviceInfo> found;
-    GUID hidGuid;
-    HidD_GetHidGuid(&hidGuid);
-    HDEVINFO devs = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (devs == INVALID_HANDLE_VALUE) return found;
-
-    SP_DEVICE_INTERFACE_DATA ifd{};
-    ifd.cbSize = sizeof(ifd);
-    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(devs, nullptr, &hidGuid, i, &ifd); ++i) {
-        DWORD need = 0;
-        SetupDiGetDeviceInterfaceDetailW(devs, &ifd, nullptr, 0, &need, nullptr);
-        if (!need) continue;
-        std::vector<uint8_t> raw(need);
-        auto* det = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(raw.data());
-        det->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
-        SP_DEVINFO_DATA devInfo{};
-        devInfo.cbSize = sizeof(devInfo);
-        if (!SetupDiGetDeviceInterfaceDetailW(devs, &ifd, det, need, nullptr, &devInfo)) continue;
-        wchar_t instBuf[512] = {};
-        std::wstring instanceId;
-        if (SetupDiGetDeviceInstanceIdW(devs, &devInfo, instBuf, 512, nullptr)) instanceId = instBuf;
-
-        HANDLE h = CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) continue;
-
-        HIDD_ATTRIBUTES attr{};
-        attr.Size = sizeof(attr);
-        if (HidD_GetAttributes(h, &attr) && isDualSense(attr.VendorID, attr.ProductID)) {
-            DeviceInfo di;
-            di.path = det->DevicePath;
-            di.instanceId = instanceId;
-            di.vid = attr.VendorID;
-            di.pid = attr.ProductID;
-            wchar_t name[128] = {};
-            if (HidD_GetProductString(h, name, sizeof(name))) di.product = name;
-            PHIDP_PREPARSED_DATA pp = nullptr;
-            if (HidD_GetPreparsedData(h, &pp)) {
-                HIDP_CAPS caps{};
-                if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS) {
-                    di.inLen = caps.InputReportByteLength;
-                    di.outLen = caps.OutputReportByteLength;
-                    di.featLen = caps.FeatureReportByteLength;
-                }
-                HidD_FreePreparsedData(pp);
-            }
-            std::wstring low = di.path;
-            std::transform(low.begin(), low.end(), low.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
-            // GUID del servicio HID de Bluetooth clásico, o reportes de entrada > 64 bytes
-            di.bluetooth = low.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || di.inLen > 64;
-            found.push_back(di);
-        }
-        CloseHandle(h);
-    }
-    SetupDiDestroyDeviceInfoList(devs);
-    return found;
-}
-
-class HidDevice {
-public:
-    ~HidDevice() { close(); }
-
-    bool open(const DeviceInfo& di) {
-        info_ = di;
-        h_ = CreateFileW(di.path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-        if (h_ == INVALID_HANDLE_VALUE) return false;
-        wev_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        rev_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        return wev_ && rev_;
-    }
-
-    void close() {
-        if (h_ != INVALID_HANDLE_VALUE) { CancelIo(h_); CloseHandle(h_); h_ = INVALID_HANDLE_VALUE; }
-        if (wev_) { CloseHandle(wev_); wev_ = nullptr; }
-        if (rev_) { CloseHandle(rev_); rev_ = nullptr; }
-    }
-
-    // Pedir el reporte de calibración (feature 0x05) pasa el mando del modo
-    // Bluetooth "simple" (reporte 0x01) al modo completo (reporte 0x31).
-    bool enableFullMode() {
-        std::vector<uint8_t> buf(std::max<USHORT>(info_.featLen, 64), 0);
-        buf[0] = 0x05;
-        bool ok = HidD_GetFeature(h_, buf.data(), ULONG(buf.size())) != FALSE;
-        // Windows guarda en cola reportes de entrada viejos (modo simple): descartarlos.
-        HidD_FlushQueue(h_);
-        return ok;
-    }
-
-    // Lee un reporte de entrada y devuelve su ID (0x01 = simple, 0x31 = completo), o -1.
-    int readReportId(DWORD timeoutMs) {
-        std::vector<uint8_t> buf(std::max<USHORT>(info_.inLen, 80), 0);
-        OVERLAPPED ov{};
-        ov.hEvent = rev_;
-        ResetEvent(rev_);
-        DWORD n = 0;
-        if (!ReadFile(h_, buf.data(), DWORD(info_.inLen ? info_.inLen : buf.size()), nullptr, &ov) &&
-            GetLastError() != ERROR_IO_PENDING) return -1;
-        if (WaitForSingleObject(rev_, timeoutMs) != WAIT_OBJECT_0) {
-            CancelIoEx(h_, &ov);
-            GetOverlappedResult(h_, &ov, &n, TRUE);
-            return -1;
-        }
-        if (!GetOverlappedResult(h_, &ov, &n, FALSE) || n == 0) return -1;
-        return buf[0];
-    }
-
-    // Lee un reporte de entrada completo. Devuelve su largo, 0 si no llegó nada a tiempo, -1 si hubo error.
-    int readReport(std::vector<uint8_t>& buf, DWORD timeoutMs) {
-        size_t want = info_.inLen ? info_.inLen : 80;
-        if (buf.size() < want) buf.resize(want);
-        OVERLAPPED ov{};
-        ov.hEvent = rev_;
-        ResetEvent(rev_);
-        DWORD n = 0;
-        if (!ReadFile(h_, buf.data(), DWORD(want), nullptr, &ov) && GetLastError() != ERROR_IO_PENDING) return -1;
-        if (WaitForSingleObject(rev_, timeoutMs) != WAIT_OBJECT_0) {
-            CancelIoEx(h_, &ov);
-            GetOverlappedResult(h_, &ov, &n, TRUE);
-            return 0;
-        }
-        if (!GetOverlappedResult(h_, &ov, &n, FALSE)) return -1;
-        return int(n);
-    }
-
-    // Pide un feature report al mando. 'out' incluye el Report ID.
-    bool getFeature(uint8_t id, std::vector<uint8_t>& out) {
-        out.assign(std::max<USHORT>(info_.featLen, 64), 0);
-        out[0] = id;
-        return HidD_GetFeature(h_, out.data(), ULONG(out.size())) != FALSE;
-    }
-
-    // Windows exige que el buffer mida OutputReportByteLength: se rellena con ceros
-    // (el driver HID usa el tamaño real del Report ID según el descriptor).
-    // Seguro para llamar desde varios hilos.
-    bool write(const uint8_t* data, size_t len, bool useSetOutputReport, DWORD timeoutMs, DWORD* elapsedUs = nullptr) {
-        std::lock_guard<std::mutex> lk(writeMu_);
-        size_t total = std::max<size_t>(len, info_.outLen);
-        if (scratch_.size() != total) scratch_.assign(total, 0);
-        std::copy(data, data + len, scratch_.begin());
-        std::fill(scratch_.begin() + len, scratch_.end(), 0);
-
-        LARGE_INTEGER t0, t1, fq;
-        QueryPerformanceCounter(&t0);
-        bool ok;
-        if (useSetOutputReport) {
-            ok = HidD_SetOutputReport(h_, scratch_.data(), ULONG(total)) != FALSE;
-        } else {
-            OVERLAPPED ov{};
-            ov.hEvent = wev_;
-            ResetEvent(wev_);
-            DWORD n = 0;
-            ok = WriteFile(h_, scratch_.data(), DWORD(total), nullptr, &ov) != FALSE;
-            if (!ok && GetLastError() == ERROR_IO_PENDING) {
-                if (WaitForSingleObject(wev_, timeoutMs) == WAIT_OBJECT_0) {
-                    ok = GetOverlappedResult(h_, &ov, &n, FALSE) != FALSE;
-                } else {
-                    CancelIoEx(h_, &ov);
-                    GetOverlappedResult(h_, &ov, &n, TRUE);
-                    SetLastError(WAIT_TIMEOUT);
-                    ok = false;
-                }
-            }
-        }
-        DWORD err = ok ? 0 : GetLastError();
-        QueryPerformanceCounter(&t1);
-        QueryPerformanceFrequency(&fq);
-        if (elapsedUs) *elapsedUs = DWORD((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart);
-        if (!ok) SetLastError(err);
-        return ok;
-    }
-
-    const DeviceInfo& info() const { return info_; }
-
-private:
-    DeviceInfo info_;
-    HANDLE h_ = INVALID_HANDLE_VALUE;
-    HANDLE wev_ = nullptr, rev_ = nullptr;
-    std::vector<uint8_t> scratch_;
-    std::mutex writeMu_;
-};
-
-// --------------------------------------------------------- temporización ----
-
-class PreciseClock {
-public:
-    PreciseClock() {
-        QueryPerformanceFrequency(&freq_);
-        timeBeginPeriod(1);
-        timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        hiRes_ = timer_ != nullptr;
-        if (!timer_) timer_ = CreateWaitableTimerW(nullptr, TRUE, nullptr);
-    }
-    ~PreciseClock() { if (timer_) CloseHandle(timer_); timeEndPeriod(1); }
-
-    long long now() const { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
-    long long ticks(double sec) const { return (long long)(sec * double(freq_.QuadPart)); }
-    double toMs(long long t) const { return t * 1000.0 / double(freq_.QuadPart); }
-
-    // Duerme con el temporizador hasta un poco antes y termina con espera activa (corta:
-    // con el temporizador de alta resolución alcanzan 0,3 ms; sin él, 1,2 ms).
-    void sleepUntil(long long deadline) {
-        long long rem = deadline - now();
-        long long margin = ticks(hiRes_ ? 0.0003 : 0.0012);
-        if (rem > margin && timer_) {
-            LARGE_INTEGER due;
-            due.QuadPart = -(long long)((rem - margin) * 10000000LL / freq_.QuadPart);  // 100 ns relativos
-            if (SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE))
-                WaitForSingleObject(timer_, INFINITE);
-        }
-        while (now() < deadline) YieldProcessor();
-    }
-
-    // Duerme 'sec' segundos SIN espera activa (para revisar algo cada tanto sin gastar CPU).
-    // Con el temporizador de alta resolución se despierta con ~0,5 ms de error.
-    void nap(double sec) {
-        if (timer_) {
-            LARGE_INTEGER due;
-            due.QuadPart = -(long long)(sec * 1e7);   // 100 ns relativos
-            if (SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) { WaitForSingleObject(timer_, INFINITE); return; }
-        }
-        Sleep(DWORD(sec * 1000 + 0.5) ? DWORD(sec * 1000 + 0.5) : 1);
-    }
-
-private:
-    LARGE_INTEGER freq_{};
-    HANDLE timer_ = nullptr;
-    bool hiRes_ = false;
-};
 
 // ------------------------------------------------------------- streaming ----
 
@@ -480,89 +243,6 @@ static void setLightbar(HidDevice& dev, const Options& opt, uint8_t r, uint8_t g
     if (!dev.write(rep, sizeof(rep), opt.setOutputReport, 100))
         std::printf(tr("AVISO: falló el reporte de barra de luz 0x31 (%s).\n", "WARNING: light bar report 0x31 failed (%s).\n"), lastErr().c_str());
 }
-
-// Память для передачи живого статуса в окно настроек (без записи на диск)
-class LiveStatusShare {
-public:
-    ~LiveStatusShare() { close(); }
-    void open() {
-        hMap_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 512, L"Local\\ds5haptics-status");
-        if (hMap_) view_ = static_cast<char*>(MapViewOfFile(hMap_, FILE_MAP_WRITE, 0, 0, 512));
-    }
-    void write(const std::string& text) {
-        if (!view_) return;
-        size_t n = std::min<size_t>(text.size(), 511);
-        std::memcpy(view_, text.data(), n);
-        view_[n] = '\0';
-    }
-    void close() {
-        if (view_) { UnmapViewOfFile(view_); view_ = nullptr; }
-        if (hMap_) { CloseHandle(hMap_); hMap_ = nullptr; }
-    }
-private:
-    HANDLE hMap_ = nullptr;
-    char* view_ = nullptr;
-};
-
-// Тачпад DualSense как мышь в режиме Xbox: свайп двигает курсор, короткий тап — ЛКМ, двумя пальцами — ПКМ.
-class TouchpadMouse {
-public:
-    void feed(const uint8_t usb[64], DWORD nowMs) {
-        const bool d0 = (usb[33] & 0x80) == 0;
-        const bool d1 = (usb[37] & 0x80) == 0;
-        const int x0 = usb[34] | ((usb[35] & 0x0F) << 8);
-        const int y0 = (usb[35] >> 4) | (usb[36] << 4);
-        if (d0) {
-            if (!down_) {
-                down_ = true;
-                twoFinger_ = d1;
-                startMs_ = nowMs;
-                prevX_ = x0;
-                prevY_ = y0;
-                moved_ = 0;
-                accX_ = accY_ = 0.0f;
-            } else {
-                if (d1) twoFinger_ = true;
-                int dx = x0 - prevX_;
-                int dy = y0 - prevY_;
-                prevX_ = x0;
-                prevY_ = y0;
-                if (std::abs(dx) < 300 && std::abs(dy) < 300) {
-                    moved_ += std::abs(dx) + std::abs(dy);
-                    accX_ += dx * 0.72f;
-                    accY_ += dy * 0.72f;
-                    int mx = int(accX_);
-                    int my = int(accY_);
-                    if (mx != 0 || my != 0) {
-                        accX_ -= mx;
-                        accY_ -= my;
-                        INPUT in{};
-                        in.type = INPUT_MOUSE;
-                        in.mi.dx = mx;
-                        in.mi.dy = my;
-                        in.mi.dwFlags = MOUSEEVENTF_MOVE;
-                        SendInput(1, &in, sizeof(in));
-                    }
-                }
-            }
-        } else if (down_) {
-            down_ = false;
-            if (nowMs - startMs_ < 230 && moved_ < 28) {
-                INPUT in[2] = {};
-                in[0].type = in[1].type = INPUT_MOUSE;
-                in[0].mi.dwFlags = twoFinger_ ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
-                in[1].mi.dwFlags = twoFinger_ ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
-                SendInput(2, in, sizeof(in));
-            }
-        }
-    }
-    void reset() { down_ = false; }
-private:
-    bool down_ = false, twoFinger_ = false;
-    DWORD startMs_ = 0;
-    int prevX_ = 0, prevY_ = 0, moved_ = 0;
-    float accX_ = 0.0f, accY_ = 0.0f;
-};
 
 // Fuente de muestras para el bucle de envío: entrega 64 bytes por reporte.
 class HapticSource {
@@ -1392,7 +1072,7 @@ static int cmdVirtual(const Options& opt) {
             for (const auto& d : enumerateDualSense()) found |= d.bluetooth;
             if (found) break;
             if (!told) { std::printf(tr("Esperando a que prendas el DualSense (botón PS)...\n", "Waiting for you to turn on the DualSense (PS button)...\n")); std::fflush(stdout); told = true; }
-            Sleep(1000);
+            for (int w = 0; w < 8 && !g_stop; ++w) Sleep(250);
         }
         if (g_stop) { trayPtr = nullptr; tray.stop(); return 0; }
     }
@@ -1603,8 +1283,9 @@ static int cmdVirtual(const Options& opt) {
     std::atomic<int> fastSimBytes{64};
     std::atomic<int> simSens{5};
     std::atomic<int> simAmbient{30};
-    std::atomic<int> profTrigL{ds5::kTrigOff}, profTrigR{ds5::kTrigOff}, profTrigStrength{50}, profLightColor{-1};
-    std::atomic<bool> profTrigKick{true}, touchpadMouseOn{true};
+    std::atomic<int> profTrigL{ds5::kTrigOff}, profTrigR{ds5::kTrigOff}, profTrigStrength{40}, profLightColor{-1};
+    std::atomic<int> deadzoneL{0}, deadzoneR{0}, touchpadSens{100};
+    std::atomic<bool> profTrigKick{false}, touchpadMouseOn{true};
 #ifdef DS5_WITH_OPUS
     const bool speakerOn = opt.speaker;
     ds5::SpeakerFifo speakerFifo;
@@ -1829,12 +1510,15 @@ static int cmdVirtual(const Options& opt) {
                     if (ds5ui::Tray* tp = trayPtr.load()) tp->toggleStats();
                 }
                 if (ge.shaken && shakeOn) ++shakeRequests;
+                ds5::applyStickDeadzone(usb, deadzoneL.load(std::memory_order_relaxed), deadzoneR.load(std::memory_order_relaxed));
                 switch (padMode.load()) {
                     case ds5::kModePs4: vps4.pushInput(usb); tpMouse.reset(); break;
                     case ds5::kModeXbox:
                         vxbox.pushInput(usb);
-                        if (touchpadMouseOn.load(std::memory_order_relaxed)) tpMouse.feed(usb, GetTickCount());
-                        else tpMouse.reset();
+                        if (touchpadMouseOn.load(std::memory_order_relaxed)) {
+                            tpMouse.setSensitivity(touchpadSens.load(std::memory_order_relaxed));
+                            tpMouse.feed(usb, GetTickCount());
+                        } else tpMouse.reset();
                         break;
                     default: vds.pushInput(usb); tpMouse.reset();
                 }
@@ -2164,6 +1848,23 @@ static int cmdVirtual(const Options& opt) {
                         "  usbip attach -r 127.0.0.1 -b 1-1\n", "usbip.exe not found. Install usbip-win2 or attach it by hand with:\n  usbip attach -r 127.0.0.1 -b 1-1\n"));
             return;
         }
+        // Limpiar puertos huérfanos de 127.0.0.1 antes de attach (evita cuelgues de usbip-win2)
+        if (!server.imported()) {
+            std::string portOut;
+            if (runProgram(usbip, L"port", portOut, 4000) == 0 && portOut.find("127.0.0.1") != std::string::npos) {
+                size_t p = 0;
+                while ((p = portOut.find("Port ", p)) != std::string::npos) {
+                    p += 5;
+                    int portNum = std::atoi(portOut.c_str() + p);
+                    size_t nextP = portOut.find("Port ", p);
+                    std::string block = portOut.substr(p, nextP == std::string::npos ? std::string::npos : nextP - p);
+                    if (portNum >= 0 && block.find("127.0.0.1") != std::string::npos) {
+                        std::string detOut;
+                        runProgram(usbip, L"detach -p " + std::to_wstring(portNum), detOut, 4000);
+                    }
+                }
+            }
+        }
         std::printf(tr("Conectando con usbip-win2...\n", "Connecting through usbip-win2...\n"));
         std::string out;
         int rc = 1;
@@ -2303,7 +2004,10 @@ static int cmdVirtual(const Options& opt) {
         profTrigR = v.triggerR;
         profTrigStrength = v.triggerStrength;
         profTrigKick = v.triggerKick;
+        deadzoneL = v.deadzoneL;
+        deadzoneR = v.deadzoneR;
         touchpadMouseOn = profiles.touchpadMouse;
+        touchpadSens = profiles.touchpadSensitivity;
         currentPresetGenre = v.autoPresetGenre ? v.autoPresetGenre : "";
         bool colorChanged = profLightColor.exchange(v.lightColor) != v.lightColor;
         fastSim = profiles.fastHaptics;
@@ -2398,6 +2102,7 @@ static int cmdVirtual(const Options& opt) {
                                                : tr(", y los sonidos agudos por el parlante,", ", plus high-pitched sounds on the speaker,"), simSource.c_str(), simSens.load());
     };
 
+    HANDLE iniWatch = FindFirstChangeNotificationW(selfDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     bool wasImported = false;
     DWORD importedSince = 0;
     unsigned lastKickImpacts = 0;
@@ -2501,7 +2206,9 @@ static int cmdVirtual(const Options& opt) {
                 std::printf(tr("\nWindows había elegido al mando como dispositivo de audio: vuelvo a %s.\n", "\nWindows had picked the controller as an audio device: switching back to %s.\n"),
                             narrow(done).c_str());
         }
-        if (++tick % 8 == 0) {   // cada 2 s
+        // Recarga instantánea de ds5haptics.ini vía notificación del SO (sin polling de disco)
+        if (iniWatch != INVALID_HANDLE_VALUE && WaitForSingleObject(iniWatch, 0) == WAIT_OBJECT_0) {
+            FindNextChangeNotification(iniWatch);
             std::string text;
             FILETIME t{};
             if (readIni(text, t) && CompareFileTime(&t, &iniTime) != 0) {
@@ -2509,6 +2216,18 @@ static int cmdVirtual(const Options& opt) {
                 profiles = ds5::ProfileSet::parse(text);
                 std::printf(tr("\nds5haptics.ini cambió: perfiles recargados.\n", "\nds5haptics.ini changed: profiles reloaded.\n"));
                 applyProfile(true);
+            }
+        }
+        if (++tick % 8 == 0) {   // cada 2 s
+            if (iniWatch == INVALID_HANDLE_VALUE) {
+                std::string text;
+                FILETIME t{};
+                if (readIni(text, t) && CompareFileTime(&t, &iniTime) != 0) {
+                    iniTime = t;
+                    profiles = ds5::ProfileSet::parse(text);
+                    std::printf(tr("\nds5haptics.ini cambió: perfiles recargados.\n", "\nds5haptics.ini changed: profiles reloaded.\n"));
+                    applyProfile(true);
+                }
             }
             // Se cerró el juego: volver al modo general (DualSense, barra azul)
             if (currentPid && !processAlive(currentPid)) {
@@ -2644,6 +2363,8 @@ static int cmdVirtual(const Options& opt) {
                 applyProfile(true);
             }
         }
+        // Обновлять статистику трея и живой статус раз в ~1 сек (каждый 4-й тик по 250 мс)
+        if (tick % 4 != 0) continue;
         DWORD now = GetTickCount();
         unsigned in = inputs.load();
         double hz = (in - lastInputs) * 1000.0 / std::max<DWORD>(1, now - lastT);
@@ -2742,6 +2463,7 @@ static int cmdVirtual(const Options& opt) {
     }
 
     std::printf(tr("\nCerrando el mando virtual...\n", "\nClosing the virtual controller...\n"));
+    if (iniWatch != INVALID_HANDLE_VALUE) FindCloseChangeNotification(iniWatch);
     simActive = false;
     procCap.stop();
     outCap.stop();

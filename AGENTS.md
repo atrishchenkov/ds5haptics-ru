@@ -8,16 +8,18 @@
 
 ## Структура репозитория
 
-- `src/main_windows.cpp` — основное Win32/C++17 приложение (`ds5haptics.exe`): Bluetooth HID, USB/IP-сервер (`usbip-win2`), режимы PS5/PS4/Xbox, каскад автоопределения, тачпад-мышь, живой статус через Memory-Mapped File (`Local\ds5haptics-status`), команды CLI (`virtual`, `background`, `stop`, `test`, `test-triggers`, `battery`, `hidhide-setup`).
+- `src/main_windows.cpp` — основное Win32/C++17 приложение (`ds5haptics.exe`): режимы PS5/PS4/Xbox, каскад автоопределения, авто-очистка портов `usbip-win2`, `FindFirstChangeNotificationW` для `.ini`, команды CLI (`virtual`, `background`, `stop`, `test`, `test-triggers`, `battery`, `hidhide-setup`).
+- `src/hid_device.h` — перечисление DualSense, Win32 HID overlapped I/O (`HidDevice`) и `PreciseClock`.
+- `src/touchpad_mouse.h` — тачпад DualSense как мышь в режиме Xbox (движение, скролл двумя пальцами, ЛКМ/ПКМ тапами, настраиваемая чувствительность).
+- `src/status_share.h` — обмен живым статусом с окном настроек через `Local\ds5haptics-status`.
 - `src/tray_ui.h` — иконка в трее, контекстное меню (статус, подменю смены режима, настройки, лог, автозапуск, выход) и скруглённый оверлей статистики с цветным индикатором заряда.
-- `src/profiles.h` — парсер `ds5haptics.ini` (`[general]` и секции игр `[gamename]`), поддержка каскада `auto_mode = auto`, наследование и приоритет ручных профилей.
-- `src/game_presets.h` — встроенная база авто-пресетов по жанрам (Шутер, Гонки, Экшен/RPG, Спорт/Файтинг) и генератор параметров адаптивных триггеров DualSense (`fillTriggerEffect`).
+- `src/profiles.h` — парсер `ds5haptics.ini` (`[general]` и секции игр `[gamename]`), каскад `auto_mode = auto`, deadzone стиков, наследование и приоритет ручных профилей.
+- `src/game_presets.h` — встроенная база авто-пресетов по жанрам и генератор параметров адаптивных триггеров DualSense (`fillTriggerEffect`).
 - `src/sim_fx.h` — стерео-гаптика и симуляция динамика по звуку игры (с эко-порогом тишины для `battery_saver`).
-- `src/virtual_pads.h` — виртуальные USB-контроллеры `VirtualDS4` (с подсчётом `outputs()` и `featureRequests()`) и `VirtualXbox360`.
+- `src/virtual_pads.h` — виртуальные USB-контроллеры `VirtualDS4` (с подсчётом `outputs()` и `featureRequests()`), `VirtualXbox360` и круговые мёртвые зоны стиков (`applyStickDeadzone`).
 - `src/lang_ru.h` — русская локализация (`table()` и `tableW()`, бинарный поиск).
-- `tools/settings/NativeSettings.cs` — нативное тёмное окно настроек (`SettingsLauncher.exe`) + окно уведомления `--steam-notice`.
-- `tools/settings/build-launcher.ps1` — сборка `SettingsLauncher.exe` через Windows PowerShell `Add-Type`.
-- `scripts/instalar.ps1`, `build.bat`, `.github/workflows/build.yml` — сборка, CI и установщик.
+- `tools/settings/` — модульное C# WinForms окно настроек (`IniHelper.cs`, `Controls.cs`, `SteamNoticeForm.cs`, `NativeSettings.cs`) и скрипт сборки `build-launcher.ps1`.
+- `scripts/install.ps1`, `scripts/make-backup.ps1`, `install.bat`, `uninstall.bat`, `setup-hidhide.bat`, `build.bat`, `update.bat`, `make-backup.bat`, `.github/workflows/build.yml` — сборка, обновление, CI и установщик.
 - `tests/` — модульные тесты (Linux/CMake).
 
 ## Сборка и проверка
