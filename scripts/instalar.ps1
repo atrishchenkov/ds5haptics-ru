@@ -1,4 +1,4 @@
-﻿# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: MPL-2.0
 # Instala ds5haptics y lo que necesita (usbip-win2 y HidHide).
 # Installs ds5haptics and what it needs (usbip-win2 and HidHide).
 #
@@ -12,16 +12,22 @@ $dest = 'C:\ds5haptics'
 $inst = Join-Path $root 'instaladores'
 $needReboot = $false
 
-$es = (Get-UICulture).TwoLetterISOLanguageName -eq 'es'
-function T([string]$textEs, [string]$textEn) { if ($es) { $textEs } else { $textEn } }
+$lang = (Get-UICulture).TwoLetterISOLanguageName
+$es = $lang -eq 'es'
+$ru = $lang -eq 'ru'
+function T([string]$textEs, [string]$textEn, [string]$textRu = '') {
+    if ($ru -and $textRu) { $textRu }
+    elseif ($es) { $textEs }
+    else { $textEn }
+}
 
 Write-Host '=========================================='
-Write-Host (T '  Instalación de ds5haptics' '  ds5haptics setup')
+Write-Host (T '  Instalación de ds5haptics' '  ds5haptics setup' '  Установка ds5haptics')
 Write-Host '=========================================='
 Write-Host ''
-Write-Host (T 'Antes de seguir: el DualSense tiene que estar EMPAREJADO por Bluetooth en Windows' 'Before you continue: the DualSense must be PAIRED over Bluetooth in Windows')
-Write-Host (T 'y ENCENDIDO (botón PS), sin cable.' 'and TURNED ON (PS button), with no cable.')
-Read-Host (T 'Presioná Enter para continuar' 'Press Enter to continue')
+Write-Host (T 'Antes de seguir: el DualSense tiene que estar EMPAREJADO por Bluetooth en Windows' 'Before you continue: the DualSense must be PAIRED over Bluetooth in Windows' 'Перед началом: DualSense должен быть СОПРЯЖЁН по Bluetooth в Windows')
+Write-Host (T 'y ENCENDIDO (botón PS), sin cable.' 'and TURNED ON (PS button), with no cable.' 'и ВКЛЮЧЁН (кнопка PS), без кабеля.')
+Read-Host (T 'Presioná Enter para continuar' 'Press Enter to continue' 'Нажмите Enter для продолжения')
 
 $exe = Join-Path $root 'ds5haptics.exe'
 if (-not (Test-Path $exe)) {
@@ -109,7 +115,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 $sameDir = (Resolve-Path $root).Path.TrimEnd('\') -ieq (Resolve-Path $dest).Path.TrimEnd('\')
 if (-not $sameDir) {
     Copy-Item $exe -Destination $dest -Force
-    foreach ($extra in 'README.md', 'LICENSE', 'CREDITS.md', 'desinstalar.bat', 'configurar-hidhide.bat', 'perfiles.bat') {
+    foreach ($extra in 'SettingsLauncher.exe', 'Settings.cmd', 'README.md', 'LICENSE', 'CREDITS.md', 'desinstalar.bat', 'configurar-hidhide.bat', 'perfiles.bat') {
         $p = Join-Path $root $extra
         if (Test-Path $p) { Copy-Item $p -Destination $dest -Force }
     }

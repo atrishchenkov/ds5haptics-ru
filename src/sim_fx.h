@@ -34,6 +34,7 @@ public:
         bool haptics = true;
         bool speaker = true;
         int sensitivity = 5;    // 1..10
+        int ambientPct = 50;    // 0..100%: уровень фоновой гаптики (шаги, музыка, ветер) относительно ударов
         float hapticGain = 1.0f;
         float speakerGain = 1.0f;
         bool speakerVoices = false;   // el parlante deja pasar también las voces (desde ~300 Hz)
@@ -66,6 +67,7 @@ public:
         const float kBright = 0.40f - 0.03f * sens;        // parte aguda mínima (1 -> 37%, 10 -> 10%)
         const float rs = rumbleStrong_.load(std::memory_order_relaxed);
         const float rw = rumbleWeak_.load(std::memory_order_relaxed);
+        const float ambAmt = float(std::clamp(cfg_.ambientPct, 0, 100)) / 100.0f * 0.42f;
         for (size_t i = 0; i < frames; ++i) {
             const float l = in[i * 2], r = in[i * 2 + 1];
             const float m = 0.5f * (l + r);
@@ -76,6 +78,15 @@ public:
             pSlow_ += (pFast_ - pSlow_) * slow_;
             eFast_ = std::sqrt(pFast_);
             eSlow_ = std::sqrt(pSlow_);
+            // Estéreo direccional sin inflar el volumen total (0.45..1.05)
+            const float pl2 = l * l, pr2 = r * r;
+            pFastL_ += (pl2 - pFastL_) * (pl2 > pFastL_ ? atkFast_ : relFast_);
+            pFastR_ += (pr2 - pFastR_) * (pr2 > pFastR_ ? atkFast_ : relFast_);
+            const float eL = std::sqrt(pFastL_), eR = std::sqrt(pFastR_);
+            const float eSum = std::max(eL + eR, 1e-6f);
+            const float balL = std::clamp(0.45f + 0.65f * (eL / eSum), 0.45f, 1.05f);
+            const float balR = std::clamp(0.45f + 0.65f * (eR / eSum), 0.45f, 1.05f);
+
             ref_ = eFast_ > ref_ ? eFast_ : std::max(ref_ * relRef_, kRefMin);
             const bool loudEnough = eFast_ > kFloor && eFast_ > kLoud * ref_;
             if (warmup_ > 0) --warmup_;   // al empezar a capturar no hay historial: no contar golpes
@@ -118,23 +129,28 @@ public:
 
             const float norm = 1.0f / ref_;
             float hl = 0, hr = 0;
-            if (cfg_.haptics && eFast_ > kFloor) {
-                const float amount = (kAmbient + (kDrive - kAmbient) * gate_) * cfg_.hapticGain;
-                hl = lpL2_.run(lpL_.run(l)) * norm * amount;
-                hr = lpR2_.run(lpR_.run(r)) * norm * amount;
+            // Эко-порог фона: в тихих сценах (меню, диалоги, тихий фон) без ударов отдаём 0,
+            // чтобы battery_saver мог усыпить Bluetooth-радио и актуаторы.
+            const bool activeAudio = gate_ > 0.02f || (ambAmt > 0.01f && eFast_ > 0.24f * ref_ && eFast_ > 0.0035f);
+            if (cfg_.haptics && activeAudio) {
+                const float effAmb = (eFast_ > 0.24f * ref_) ? ambAmt : 0.0f;
+                const float base = (effAmb + (kDrive - effAmb) * gate_) * cfg_.hapticGain;
+                hl = lpL2_.run(lpL_.run(l)) * norm * base * balL;
+                hr = lpR2_.run(lpR_.run(r)) * norm * base * balR;
             } else {
                 lpL2_.run(lpL_.run(l));
                 lpR2_.run(lpR_.run(r));
             }
-            // Vibración clásica del juego
+            // Vibración clásica del juego (motor izquierdo más grave, derecho más agudo)
             if (rs > 0.01f || rw > 0.01f) {
                 ph1_ += w1_;
                 ph2_ += w2_;
                 if (ph1_ > kTwoPi) ph1_ -= kTwoPi;
                 if (ph2_ > kTwoPi) ph2_ -= kTwoPi;
-                const float v = 0.8f * rs * std::sin(ph1_) + 0.5f * rw * std::sin(ph2_);
-                hl += v;
-                hr += v;
+                const float lo = 0.65f * rs * std::sin(ph1_);
+                const float hi = 0.40f * rw * std::sin(ph2_);
+                hl += lo + 0.35f * hi;
+                hr += 0.45f * lo + hi;
             }
             hap[i * 2] = kHapOut * std::tanh(hl);
             hap[i * 2 + 1] = kHapOut * std::tanh(hr);
@@ -244,14 +260,15 @@ private:
     static constexpr float kVoiceBase = 0.4f;  // modo voces: volumen de fondo (voces, ambiente)
     static constexpr float kRefOutMin = 0.01f; // modo voces: amplificación máxima ~50x
     static constexpr float kFloorOut = 0.002f; // modo voces: por debajo, silencio
-    static constexpr float kHapOut = 0.5f;     // intensidad de la háptica simulada (1 = a fondo)
-    static constexpr float kAmbient = 0.5f;    // háptica para lo suave
-    static constexpr float kDrive = 1.8f;      // háptica en un golpe (satura suave: a fondo)
+    static constexpr float kHapOut = 0.36f;    // intensidad de la háptica simulada (equilibrada)
+    static constexpr float kAmbient = 0.22f;   // háptica para lo suave
+    static constexpr float kDrive = 1.25f;     // háptica en un golpe (firme sin saturar de más)
 
     Config cfg_;
     unsigned rate_ = 0;
     float atkFast_ = 0, relFast_ = 0, slow_ = 0, relRef_ = 0, gateAtk_ = 0, gateRel_ = 0;
     float pFast_ = 0, pSlow_ = 0, eFast_ = 0, eSlow_ = 0, ref_ = kRefMin, gate_ = 0;
+    float pFastL_ = 0, pFastR_ = 0;
     int hold_ = 0, holdLen_ = 0, warmup_ = 0;
     Lp lpL_, lpR_, lpL2_, lpR2_;
     float ph1_ = 0, ph2_ = 0, w1_ = 0, w2_ = 0;

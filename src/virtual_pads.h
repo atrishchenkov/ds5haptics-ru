@@ -226,6 +226,7 @@ public:
 
 protected:
     SimplePad(Callbacks cb, uint8_t epIn, uint8_t epOut) : cb_(std::move(cb)), epIn_(epIn), epOut_(epOut) {}
+    void countOutput() { ++outputs_; }
 
     virtual void control(usbip::Connection& c, const usbip::Submit& q) = 0;
     virtual void onOutput(const uint8_t* d, size_t n) = 0;
@@ -391,6 +392,8 @@ public:
         pushReport(rep, sizeof(rep));
     }
 
+    unsigned featureRequests() const { return featureRequests_; }
+
 protected:
     void control(usbip::Connection& c, const usbip::Submit& q) override {
         static const uint8_t dev[18] = {18, 0x01, 0x00, 0x02, 0, 0, 0, 64, 0x4C, 0x05, 0xC4, 0x05,
@@ -417,7 +420,7 @@ protected:
             if (type == 3) return feature(c, q, id);
             return stall(c, q);
         case 0x09:                                             // SET_REPORT
-            if (type == 2 && !q.data.empty()) onOutput(q.data.data(), q.data.size());
+            if (type == 2 && !q.data.empty()) { countOutput(); onOutput(q.data.data(), q.data.size()); }
             return ack(c, q);
         default: return stall(c, q);
         }
@@ -435,6 +438,7 @@ protected:
 
 private:
     void feature(usbip::Connection& c, const usbip::Submit& q, uint8_t id) {
+        ++featureRequests_;
         auto it = featureSizes_.find(id);
         if (it == featureSizes_.end()) return stall(c, q);
         std::vector<uint8_t> out(it->second + 1, 0);
@@ -459,6 +463,7 @@ private:
 
     std::vector<uint8_t> cfg_;
     std::map<uint8_t, size_t> featureSizes_;
+    std::atomic<unsigned> featureRequests_{0};
     uint8_t counter_ = 0;
     uint32_t lastRgb_ = 0xFFFFFFFF;
 };

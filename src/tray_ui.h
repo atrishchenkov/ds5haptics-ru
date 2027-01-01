@@ -43,7 +43,7 @@ struct Stats {
     bool btOk = false;
     double inputHz = 0;
     int mode = 0;                          // 0 PS5, 1 PS4, 2 Xbox
-    std::string game, profile;
+    std::string game, profile, presetGenre;
     // Batería
     int battery = -1;
     bool charging = false, full = false, lowWarn = false;
@@ -60,6 +60,8 @@ struct Stats {
     bool speakerEnabled = false, speakerStreaming = false, volumeForced = false;
     int gameVolume = -1;
     float speakerGain = 1;
+    bool simRunning = false;               // háptica/parlante simulados activos (modo PS4/Xbox)
+    bool simSpeaker = false;
     // Gatillos adaptativos (modo de efecto que pidió el juego; -1 = nunca los configuró)
     int trigR = -1, trigL = -1;
     bool dsxMod = false;                   // un mod para DSX mandó gatillos o luces hace poco
@@ -71,6 +73,8 @@ public:
     struct Callbacks {
         std::function<void()> exit;
         std::function<void()> settings;
+        std::function<void()> openLog;
+        std::function<void(int)> setMode;
         std::function<bool()> autostartOn;
         std::function<void(bool)> setAutostart;
         std::function<void(const std::string&)> log;
@@ -116,7 +120,8 @@ public:
 
 private:
     enum : UINT { kTrayMsg = WM_APP + 1, kToggleMsg = WM_APP + 2, kRehotkeyMsg = WM_APP + 3,
-                  kIdStats = 101, kIdAutostart = 102, kIdExit = 103, kIdSettings = 104,
+                  kIdStats = 101, kIdAutostart = 102, kIdExit = 103, kIdSettings = 104, kIdOpenLog = 105,
+                  kIdModePs5 = 110, kIdModePs4 = 111, kIdModeXbox = 112,
                   kTimerOverlay = 1, kTimerTip = 2, kHotkey = 1 };
 
     static std::string trigName(int m) {   // modo de efecto de un gatillo, en palabras
@@ -264,11 +269,34 @@ private:
     }
 
     void showMenu() {
+        Stats s = snapshot();
         HMENU m = CreatePopupMenu();
+        std::wstring header = L"DualSense • ";
+        header += s.mode == 1 ? L"PS4" : s.mode == 2 ? L"Xbox" : L"PS5";
+        if (!s.btOk) {
+            header += std::wstring(L" • ") + trw(L"desconectado", L"disconnected");
+        } else if (s.battery >= 0) {
+            header += L" • " + std::to_wstring(s.battery) + L"%";
+            if (s.charging && !s.full) header += L"+";
+        }
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 0, header.c_str());
+        if (!s.game.empty()) {
+            std::wstring gm = std::wstring(trw(L"Juego: ", L"Game: ")) + w(s.game);
+            AppendMenuW(m, MF_STRING | MF_GRAYED, 0, gm.c_str());
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         std::wstring statsItem = trw(L"Ver estadísticas", L"Show stats");
         if (!hotkeyLabel().empty()) statsItem += L"\t" + hotkeyLabel();
         AppendMenuW(m, MF_STRING | (overlayVisible_ ? MF_CHECKED : 0), kIdStats, statsItem.c_str());
+        if (cb_.setMode) {
+            HMENU modeMenu = CreatePopupMenu();
+            AppendMenuW(modeMenu, MF_STRING | (s.mode == 0 ? MF_CHECKED : 0), kIdModePs5, L"PS5 (DualSense)");
+            AppendMenuW(modeMenu, MF_STRING | (s.mode == 1 ? MF_CHECKED : 0), kIdModePs4, L"PS4 (DualShock 4)");
+            AppendMenuW(modeMenu, MF_STRING | (s.mode == 2 ? MF_CHECKED : 0), kIdModeXbox, L"Xbox 360");
+            AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(modeMenu), trw(L"Modo", L"Mode"));
+        }
         AppendMenuW(m, MF_STRING, kIdSettings, trw(L"Configuración", L"Settings"));
+        if (cb_.openLog) AppendMenuW(m, MF_STRING, kIdOpenLog, trw(L"Abrir registro", L"Open log"));
         bool autoOn = cb_.autostartOn && cb_.autostartOn();
         AppendMenuW(m, MF_STRING | (autoOn ? MF_CHECKED : 0), kIdAutostart, trw(L"Iniciar con Windows", L"Start with Windows"));
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -280,7 +308,11 @@ private:
         PostMessageW(hidden_, WM_NULL, 0, 0);
         DestroyMenu(m);
         if (cmd == kIdStats) toggleOverlay();
+        else if (cmd == kIdModePs5 && cb_.setMode) cb_.setMode(0);
+        else if (cmd == kIdModePs4 && cb_.setMode) cb_.setMode(1);
+        else if (cmd == kIdModeXbox && cb_.setMode) cb_.setMode(2);
         else if (cmd == kIdSettings && cb_.settings) cb_.settings();
+        else if (cmd == kIdOpenLog && cb_.openLog) cb_.openLog();
         else if (cmd == kIdAutostart && cb_.setAutostart) cb_.setAutostart(!autoOn);
         else if (cmd == kIdExit && cb_.exit) cb_.exit();
     }
@@ -353,22 +385,26 @@ private:
             y += lineH();
         };
 
-        // Batería: dibujo + texto
+        // Batería: dibujo + texto (verde > 50%, amarillo 21-50%, rojo <= 20%)
         {
             const int bw = px(34), bh = px(14), by = y + px(3);
-            HPEN pen = CreatePen(PS_SOLID, px(1) < 1 ? 1 : px(1), fg);
+            COLORREF battCol = s.battery < 0 ? fg
+                             : s.battery <= 20 ? RGB(239, 68, 68)
+                             : s.battery <= 50 ? RGB(245, 158, 11)
+                             : RGB(34, 197, 94);
+            HPEN pen = CreatePen(PS_SOLID, px(1) < 1 ? 1 : px(1), battCol);
             SelectObject(dc, pen);
             SelectObject(dc, GetStockObject(NULL_BRUSH));
             Rectangle(dc, x1, by, x1 + bw, by + bh);
-            HBRUSH fgBr = CreateSolidBrush(fg);
+            HBRUSH bBr = CreateSolidBrush(battCol);
             RECT tip{x1 + bw, by + bh / 4, x1 + bw + px(3), by + bh - bh / 4};
-            FillRect(dc, &tip, fgBr);
+            FillRect(dc, &tip, bBr);
             if (s.battery >= 0) {
                 int fillW = (bw - px(4)) * std::max(0, std::min(100, s.battery)) / 100;
                 RECT f{x1 + px(2), by + px(2), x1 + px(2) + std::max(fillW, px(2)), by + bh - px(2)};
-                FillRect(dc, &f, fgBr);
+                FillRect(dc, &f, bBr);
             }
-            DeleteObject(fgBr);
+            DeleteObject(bBr);
             SelectObject(dc, border);
             DeleteObject(pen);
             std::string t = s.battery < 0 ? std::string(tr("sin dato", "unknown")) : std::to_string(s.battery) + "%";
@@ -379,7 +415,7 @@ private:
             SetTextColor(dc, dim);
             const wchar_t* lb = trw(L"Batería", L"Battery");
             TextOutW(dc, x0, y, lb, int(wcslen(lb)));
-            SetTextColor(dc, fg);
+            SetTextColor(dc, s.lowWarn ? RGB(248, 113, 113) : fg);
             if (s.lowWarn) SelectObject(dc, fontBold_);
             std::wstring wt = w(t);
             TextOutW(dc, x1 + bw + px(10), y, wt.c_str(), int(wt.size()));
@@ -388,17 +424,54 @@ private:
 
         std::string game = s.game.empty() ? std::string(tr("ninguno", "none")) : s.game;
         if (!s.profile.empty()) game += "  [" + s.profile + "]";
+        else if (!s.presetGenre.empty()) game += "  [" + s.presetGenre + "]";
         row(trw(L"Juego", L"Game"), w(game));
         row(trw(L"Mando", L"Controller"), w(s.btOk ? tr("Bluetooth ok, ", "Bluetooth ok, ") + std::to_string(int(s.inputHz + 0.5)) + tr(" Hz", " Hz")
                                                    : std::string(tr("Bluetooth DESCONECTADO", "Bluetooth DISCONNECTED"))));
         row(L"Windows", w(s.winState));
 
         if (s.mode != 0) {
-            row(trw(L"Háptica", L"Haptics"), trw(L"no disponible (solo vibración clásica)", L"not available (classic rumble only)"));
+            if (s.simRunning) {
+                std::string h = s.hapticState;
+                if (s.hapticGain != 1.0f) { char b[24]; std::snprintf(b, sizeof(b), "  x%.1f", s.hapticGain); h += b; }
+                SelectObject(dc, fontNormal_);
+                SetTextColor(dc, dim);
+                const wchar_t* lh = trw(L"Háptica", L"Haptics");
+                TextOutW(dc, x0, y, lh, int(wcslen(lh)));
+                const int mw = px(60), mh = px(8), my = y + px(6);
+                HBRUSH fgBr = CreateSolidBrush(fg);
+                HBRUSH dimBr = CreateSolidBrush(RGB(60, 64, 76));
+                RECT back{x1, my, x1 + mw, my + mh};
+                FillRect(dc, &back, dimBr);
+                RECT lvl{x1, my, x1 + int(mw * std::max(0.0f, std::min(1.0f, s.hapticLevel))), my + mh};
+                FillRect(dc, &lvl, fgBr);
+                DeleteObject(fgBr);
+                DeleteObject(dimBr);
+                SetTextColor(dc, fg);
+                std::wstring wh = w(h);
+                RECT r{x1 + mw + px(10), y, rc.right - x0, y + lineH()};
+                DrawTextW(dc, wh.c_str(), int(wh.size()), &r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                y += lineH();
+            } else {
+                row(trw(L"Háptica", L"Haptics"), trw(L"no disponible (solo vibración clásica)", L"not available (classic rumble only)"));
+            }
             if (s.dsxMod) row(trw(L"Gatillos", L"Triggers"), w(std::string(tr("mod DSX: ", "DSX mod: ")) + "L2 " + trigName(s.trigL) + ", R2 " + trigName(s.trigR)));
+            else if (s.trigL > 0 || s.trigR > 0) row(trw(L"Gatillos", L"Triggers"), w("L2 " + trigName(s.trigL) + ", R2 " + trigName(s.trigR)));
             else row(trw(L"Gatillos", L"Triggers"), trw(L"no disponibles en este modo", L"not available in this mode"));
-            row(trw(L"Parlante", L"Speaker"), trw(L"no disponible en este modo", L"not available in this mode"));
-            row(trw(L"Latencia", L"Latency"), L"-");
+            if (s.simRunning && s.simSpeaker) {
+                std::string sp = tr("simulado", "simulated");
+                if (s.speakerGain != 1.0f) { char b[24]; std::snprintf(b, sizeof(b), tr(", extra x%.0f", ", extra x%.0f"), s.speakerGain); sp += b; }
+                row(trw(L"Parlante", L"Speaker"), w(sp));
+            } else {
+                row(trw(L"Parlante", L"Speaker"), trw(L"no disponible en este modo", L"not available in this mode"));
+            }
+            if (s.simRunning && s.writeMs >= 0) {
+                char b[64];
+                std::snprintf(b, sizeof(b), tr("envío %.1f ms", "send %.1f ms"), s.writeMs);
+                row(trw(L"Latencia", L"Latency"), w(b));
+            } else {
+                row(trw(L"Latencia", L"Latency"), L"-");
+            }
         } else {
             // Háptica con barra de nivel
             {
@@ -606,7 +679,16 @@ private:
         }
         SetWindowLongPtrW(hidden, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         SetWindowLongPtrW(overlay_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-        SetLayeredWindowAttributes(overlay_, 0, 215, LWA_ALPHA);   // semitransparente
+        SetLayeredWindowAttributes(overlay_, 0, 228, LWA_ALPHA);   // semitransparente
+        // Esquinas redondeadas en Windows 11 (sin enlazar dwmapi)
+        if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
+            typedef HRESULT(WINAPI* Fn)(HWND, DWORD, LPCVOID, DWORD);
+            if (auto fn = reinterpret_cast<Fn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+                DWORD pref = 2; // DWMWCP_ROUND
+                fn(overlay_, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &pref, sizeof(pref));
+            }
+            FreeLibrary(dwm);
+        }
         hidden_ = hidden;
 
         addIcon();

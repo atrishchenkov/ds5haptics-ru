@@ -1,33 +1,26 @@
 # Настройки DualSense на русском
 
-Отдельное окно для существующей установки ds5haptics. Не заменяет программу и её локализацию. Окно написано на C# и работает без PowerShell.
+Отдельное нативное окно Windows (C# / WinForms) для `ds5haptics`, работающее без PowerShell и без окна консоли.
 
-Чтобы собрать запуск без окна консоли, из корня проекта выполните:
+## Возможности
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\build-launcher.ps1
-```
+- 4 раздела: **Основное**, **Игры и звук**, **Профили игр** (добавление, редактирование и удаление секций `[gamename]`), **Дополнительно**.
+- Все параметры `[general]` (включая `mode`, `auto_mode`, `idle_light_off`, `stats_hotkey`, `language`).
+- Автосохранение с атомарной записью `ds5haptics.ini` и защитой от повторного запуска (single-instance).
+- Быстрые кнопки: **Тест вибрации**, **Открыть лог**, **Сбросить общие**.
 
-Разместите полученный `SettingsLauncher.exe` и `Settings.cmd` рядом с `ds5haptics.exe`. Окно читает `ds5haptics.ini` из этой папки. Для запуска прежней версии окна с нестандартным расположением файла настроек:
+## Сборка
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini
-```
-
-Окно автоматически сохраняет изменённые пользователем параметры раздела `[general]` после короткой паузы. Профили отдельных игр и остальные параметры остаются в файле. Изменения подхватываются работающим ds5haptics; профили игр могут переопределять общие значения. Перед сохранением файл читается заново, чтобы сохранить изменения профилей.
-
-Окно предназначено для конфигурации с английскими именами параметров, как в текущей русской установке. Испанские имена параметров отдельно не обрабатываются.
-
-Проверка логики сохранения:
+Из корня проекта выполните (или запустите `build.bat`, который собирает и `ds5haptics.exe`, и `SettingsLauncher.exe`):
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\Settings.ps1 -SelfTest
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\settings\build-launcher.ps1 -Force
 ```
 
-Проверка окна, разделов и сохранения на временной копии конфигурации:
+Разместите `SettingsLauncher.exe` рядом с `ds5haptics.exe` — пункт **«Настройки»** в меню значка в трее запускает его напрямую.
+
+## Автотест сохранения
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tools\settings\Settings.ps1 -IniPath C:\ds5haptics\ds5haptics.ini -SmokeTest
+.\SettingsLauncher.exe --selftest C:\path\to\copy-ds5haptics.ini
 ```
-
-Для изображений трёх разделов используйте `-CaptureDir` вместо `-SmokeTest`.

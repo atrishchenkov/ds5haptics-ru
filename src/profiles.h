@@ -24,12 +24,13 @@
 #include <vector>
 
 #include "i18n.h"
+#include "game_presets.h"
 
 namespace ds5 {
 
-enum PadMode { kModePs5 = 0, kModePs4 = 1, kModeXbox = 2 };
+enum PadMode { kModePs5 = 0, kModePs4 = 1, kModeXbox = 2, kAutoCascade = 3 };
 
-inline const char* padModeName(int m) { return m == kModePs4 ? "ps4" : m == kModeXbox ? "xbox" : "ps5"; }
+inline const char* padModeName(int m) { return m == kModePs4 ? "ps4" : m == kModeXbox ? "xbox" : m == kAutoCascade ? "ps4->xbox" : "ps5"; }
 
 // Acepta "ps5", "ps4", "xbox" (y variantes); -1 si no se reconoce.
 inline int parsePadMode(std::string v) {
@@ -48,10 +49,17 @@ struct ProfileValues {
     bool maxSpeakerVolume = false;
     int mode = kModePs5;        // cómo se presenta el mando ante el juego
     // Modo Xbox/PS4: háptica y parlante "simulados" a partir del sonido del juego
-    bool simHaptics = true;
+    bool simHaptics = false;
     bool simSpeaker = false;    // experimental: por ahora apagado por defecto
     bool speakerVoices = false; // con el parlante simulado, también las voces (desde ~300 Hz)
     int sensitivity = 5;        // 1 (solo golpes muy fuertes) a 10 (casi todo)
+    int hapticAmbient = 20;     // 0..100%: уровень фоновой гаптики (шаги, музыка)
+    int triggerL = kTrigOff;    // пресет L2 в режиме PS4/Xbox
+    int triggerR = kTrigOff;    // пресет R2 в режиме PS4/Xbox
+    int triggerStrength = 40;   // 10..100%: сила сопротивления курков
+    bool triggerKick = false;   // динамическая отдача в курках при ударах
+    int lightColor = -1;        // 0xRRGGBB или -1 (цвет режима по умолчанию)
+    const char* autoPresetGenre = nullptr;
 };
 
 struct Profile {
@@ -61,6 +69,8 @@ struct Profile {
     int maxSpeakerVolume = -1;
     int mode = -1;
     int simHaptics = -1, simSpeaker = -1, sensitivity = -1, speakerVoices = -1;
+    int hapticAmbient = -1, triggerL = -1, triggerR = -1, triggerKick = -1;
+    int lightColor = -2;        // -2 = heredar, -1 = por defecto, >=0 = 0xRRGGBB
 };
 
 struct ProfileSet {
@@ -68,12 +78,16 @@ struct ProfileSet {
     std::vector<Profile> games;
     int lowBattery = 15;        // % desde el que parpadea el LED del micrófono (0 = desactivado)
     bool autoXbox = true;       // juegos sin perfil que no usan el DualSense cambian de modo solos
-    int autoMode = kModeXbox;   // a qué modo pasan esos juegos (xbox o ps4)
+    int autoMode = kAutoCascade; // a qué modo pasan esos juegos (auto = ps4 -> xbox, xbox o ps4)
     int language = -1;          // -1 = el de Windows, 0 = español, 1 = inglés, 2 = argento, 3 = ruso
-    bool voice = true;          // avisos hablados por el parlante del mando
+    bool voice = false;         // avisos hablados por el parlante del mando
     float voiceVolume = 2.0f;   // volumen de los avisos (1 = como sale de Windows, hasta 10)
     bool batterySaver = true;   // no mandar háptica ni parlante mientras todo es silencio
     int lightBrightness = 100;  // brillo de la barra de luz, en % (0 = apagada)
+    int idleLightOffMin = 0;    // minutos sin usar el mando para apagar la barra de luz (0 = nunca)
+    bool touchpadMouse = true;  // en modo Xbox, el panel táctil mueve el ratón y hace clic con toque
+    bool autoPresets = true;    // aplicar automáticamente presetes por género (tiradores, carreras, RPG...)
+    bool steamNotice = true;    // mostrar aviso sobre Steam Input al iniciar
     bool screenLight = false;   // la barra de luz toma el color de la pantalla (con un juego abierto)
     bool lightRhythm = true;    // ... y late con la háptica / el sonido del juego
     bool restoreAudio = true;   // si Windows elige al mando como salida/entrada de audio, volver a la anterior
@@ -111,6 +125,17 @@ struct ProfileSet {
         std::string exe = baseName(exeName);
         ProfileValues v = general;
         if (matched) matched->clear();
+        if (autoPresets && !exe.empty()) {
+            AutoGamePreset ap;
+            if (lookupGamePreset(exe, ap)) {
+                if (v.triggerL == kTrigOff) v.triggerL = ap.trigL;
+                if (v.triggerR == kTrigOff) v.triggerR = ap.trigR;
+                v.hapticAmbient = ap.hapticAmbient;
+                v.sensitivity = ap.sensitivity;
+                if (v.lightColor < 0) v.lightColor = ap.lightColor;
+                v.autoPresetGenre = isRussian() ? ap.genreRu : ap.genreEn;
+            }
+        }
         for (const auto& g : games) {
             if (g.match.empty() || exe.find(g.match) == std::string::npos) continue;
             if (g.speakerGain >= 0) v.speakerGain = g.speakerGain;
@@ -121,10 +146,29 @@ struct ProfileSet {
             if (g.simSpeaker >= 0) v.simSpeaker = g.simSpeaker != 0;
             if (g.speakerVoices >= 0) v.speakerVoices = g.speakerVoices != 0;
             if (g.sensitivity >= 0) v.sensitivity = g.sensitivity;
+            if (g.hapticAmbient >= 0) v.hapticAmbient = g.hapticAmbient;
+            if (g.triggerL >= 0) v.triggerL = g.triggerL;
+            if (g.triggerR >= 0) v.triggerR = g.triggerR;
+            if (g.triggerKick >= 0) v.triggerKick = g.triggerKick != 0;
+            if (g.lightColor >= -1) v.lightColor = g.lightColor;
             if (matched) *matched = g.match;
             break;   // el primero que coincide
         }
         return v;
+    }
+
+    static int parseHexColor(std::string v) {
+        v = lower(trim(v));
+        if (v.empty() || v == "auto" || v == "default" || v == "off" || v == "none") return -1;
+        if (v[0] == '#') v = v.substr(1);
+        if (v.size() != 6) return -2;
+        int rgb = 0;
+        for (char c : v) {
+            int d = (c >= '0' && c <= '9') ? (c - '0') : (c >= 'a' && c <= 'f') ? (c - 'a' + 10) : -1;
+            if (d < 0) return -2;
+            rgb = (rgb << 4) | d;
+        }
+        return rgb;
     }
 
     static std::string lower(std::string s) {
@@ -190,9 +234,14 @@ struct ProfileSet {
                 if (inGeneral) ps.autoXbox = parseBool(val);
             } else if (key == "modo_automatico" || key == "modo_automático" || key == "auto_mode") {
                 if (inGeneral) {
-                    int m = parsePadMode(val);
-                    if (m == kModeXbox || m == kModePs4) { ps.autoMode = m; ps.autoXbox = true; }
-                    else if (!parseBool(val)) ps.autoXbox = false;   // "no"
+                    std::string lv = lower(trim(val));
+                    if (lv == "auto" || lv == "cascade" || lv == "ps4_xbox" || lv == "ps4->xbox") {
+                        ps.autoMode = kAutoCascade; ps.autoXbox = true;
+                    } else {
+                        int m = parsePadMode(val);
+                        if (m == kModeXbox || m == kModePs4) { ps.autoMode = m; ps.autoXbox = true; }
+                        else if (!parseBool(val)) ps.autoXbox = false;   // "no"
+                    }
                 }
             } else if (key == "voz" || key == "voice") {
                 if (inGeneral) ps.voice = parseBool(val);
@@ -202,6 +251,8 @@ struct ProfileSet {
                 if (inGeneral) ps.batterySaver = parseBool(val);
             } else if (key == "brillo_luz" || key == "light_brightness") {
                 if (inGeneral) ps.lightBrightness = std::clamp(std::atoi(val.c_str()), 0, 100);
+            } else if (key == "apagar_luz_inactivo" || key == "idle_light_off") {
+                if (inGeneral) ps.idleLightOffMin = std::clamp(std::atoi(val.c_str()), 0, 120);
             } else if (key == "luz_pantalla" || key == "screen_light") {
                 if (inGeneral) ps.screenLight = parseBool(val);
             } else if (key == "luz_ritmo" || key == "light_rhythm") {
@@ -217,6 +268,29 @@ struct ProfileSet {
             } else if (key == "sensibilidad" || key == "sensitivity") {
                 int n = std::clamp(std::atoi(val.c_str()), 1, 10);
                 if (inGeneral) ps.general.sensitivity = n; else if (cur) cur->sensitivity = n;
+            } else if (key == "haptic_ambient" || key == "fondo_haptica") {
+                int n = std::clamp(std::atoi(val.c_str()), 0, 100);
+                if (inGeneral) ps.general.hapticAmbient = n; else if (cur) cur->hapticAmbient = n;
+            } else if (key == "trigger_l" || key == "gatillo_l") {
+                int t = parseTriggerPreset(val);
+                if (t >= 0) { if (inGeneral) ps.general.triggerL = t; else if (cur) cur->triggerL = t; }
+            } else if (key == "trigger_r" || key == "gatillo_r") {
+                int t = parseTriggerPreset(val);
+                if (t >= 0) { if (inGeneral) ps.general.triggerR = t; else if (cur) cur->triggerR = t; }
+            } else if (key == "trigger_strength" || key == "fuerza_gatillos") {
+                int n = std::clamp(std::atoi(val.c_str()), 10, 100);
+                if (inGeneral) ps.general.triggerStrength = n;
+            } else if (key == "trigger_kick" || key == "retroceso_gatillos") {
+                if (inGeneral) ps.general.triggerKick = parseBool(val); else if (cur) cur->triggerKick = parseBool(val) ? 1 : 0;
+            } else if (key == "light_color" || key == "color_luz") {
+                int rgb = parseHexColor(val);
+                if (rgb >= -1) { if (inGeneral) ps.general.lightColor = rgb; else if (cur) cur->lightColor = rgb; }
+            } else if (key == "touchpad_mouse" || key == "raton_tactil") {
+                if (inGeneral) ps.touchpadMouse = parseBool(val);
+            } else if (key == "auto_presets" || key == "presetes_automaticos") {
+                if (inGeneral) ps.autoPresets = parseBool(val);
+            } else if (key == "steam_notice" || key == "aviso_steam") {
+                if (inGeneral) ps.steamNotice = parseBool(val);
             } else if (key == "espera_automatico" || key == "espera_automático" || key == "espera_autom\xc3\xa1tico" || key == "auto_wait") {
                 if (inGeneral) ps.autoWaitSec = std::clamp(std::atoi(val.c_str()), 5, 600);
             } else if (key == "haptica_rapida" || key == "háptica_rápida" || key == "h\xc3\xa1ptica_r\xc3\xa1pida" || key == "fast_haptics") {
@@ -422,10 +496,10 @@ static const char* const kDefaultIniEn =
     "low_battery = 15\r\n"
     "auto_xbox = yes\r\n"
     "auto_mode = xbox\r\n"
-    "voice = yes\r\n"
+    "voice = no\r\n"
     "voice_volume = 2\r\n"
     "restore_audio = yes\r\n"
-    "simulated_haptics = yes\r\n"
+    "simulated_haptics = no\r\n"
     "simulated_speaker = no\r\n"
     "sensitivity = 5\r\n"
     "auto_wait = 50\r\n"
@@ -503,10 +577,10 @@ static const char* const kDefaultIniRu =
     "low_battery = 15\r\n"
     "auto_xbox = yes\r\n"
     "auto_mode = xbox\r\n"
-    "voice = yes\r\n"
+    "voice = no\r\n"
     "voice_volume = 2\r\n"
     "restore_audio = yes\r\n"
-    "simulated_haptics = yes\r\n"
+    "simulated_haptics = no\r\n"
     "simulated_speaker = no\r\n"
     "sensitivity = 5\r\n"
     "auto_wait = 50\r\n"

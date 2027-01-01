@@ -57,6 +57,7 @@ jobs:
         run: |
           cmake -S . -B build -A x64 -DDS5_SPEAKER=ON "-DDS5_VERSION=${{ steps.ver.outputs.version }}"
           cmake --build build --config Release
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/settings/build-launcher.ps1 -Force
       - name: Armar el zip
         shell: pwsh
         run: |
@@ -64,6 +65,7 @@ jobs:
           $dir = "dist/ds5haptics"
           New-Item -ItemType Directory -Force "$dir/scripts" | Out-Null
           Copy-Item build/Release/ds5haptics.exe $dir
+          Copy-Item SettingsLauncher.exe, Settings.cmd $dir
           Copy-Item instalar.bat, desinstalar.bat, configurar-hidhide.bat, perfiles.bat, README.md, LICENSE, CREDITS.md $dir
           Copy-Item scripts/instalar.ps1 "$dir/scripts"
           Compress-Archive -Path $dir -DestinationPath "dist/$name.zip"

@@ -84,6 +84,12 @@ echo *** La compilacion fallo. Copia todo el texto de esta ventana y pasaselo a 
 goto :end
 
 :ok
+if exist "tools\settings\build-launcher.ps1" (
+  echo.
+  echo Compilando SettingsLauncher.exe...
+  powershell -NoProfile -ExecutionPolicy Bypass -File "tools\settings\build-launcher.ps1" -Force
+  if errorlevel 1 echo AVISO: no se pudo compilar SettingsLauncher.exe.
+)
 echo.
 echo ==========================================
 echo   Listo: ds5haptics.exe

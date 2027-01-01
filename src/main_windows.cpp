@@ -456,7 +456,21 @@ static bool openDevice(const Options& opt, HidDevice& dev) {
 
 // Brillo de la barra de luz (brillo_luz, en %): se aplica a todos los colores que van al mando
 static std::atomic<int> g_lightPct{100};
-static uint8_t dimLight(uint8_t v) { return uint8_t((unsigned(v) * unsigned(g_lightPct.load()) + 50) / 100); }
+static std::atomic<bool> g_idleDimmed{false};
+static uint8_t dimLight(uint8_t v) {
+    if (g_idleDimmed.load(std::memory_order_relaxed)) return 0;
+    return uint8_t((unsigned(v) * unsigned(g_lightPct.load()) + 50) / 100);
+}
+
+static std::atomic<bool> g_logTimestamps{false};
+static std::string logStamp() {
+    if (!g_logTimestamps.load(std::memory_order_relaxed)) return {};
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "[%02u:%02u:%02u] ", st.wHour, st.wMinute, st.wSecond);
+    return buf;
+}
 
 static void setLightbar(HidDevice& dev, const Options& opt, uint8_t r, uint8_t g, uint8_t b) {
     if (opt.noLightbar) return;
@@ -466,6 +480,89 @@ static void setLightbar(HidDevice& dev, const Options& opt, uint8_t r, uint8_t g
     if (!dev.write(rep, sizeof(rep), opt.setOutputReport, 100))
         std::printf(tr("AVISO: falló el reporte de barra de luz 0x31 (%s).\n", "WARNING: light bar report 0x31 failed (%s).\n"), lastErr().c_str());
 }
+
+// Память для передачи живого статуса в окно настроек (без записи на диск)
+class LiveStatusShare {
+public:
+    ~LiveStatusShare() { close(); }
+    void open() {
+        hMap_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 512, L"Local\\ds5haptics-status");
+        if (hMap_) view_ = static_cast<char*>(MapViewOfFile(hMap_, FILE_MAP_WRITE, 0, 0, 512));
+    }
+    void write(const std::string& text) {
+        if (!view_) return;
+        size_t n = std::min<size_t>(text.size(), 511);
+        std::memcpy(view_, text.data(), n);
+        view_[n] = '\0';
+    }
+    void close() {
+        if (view_) { UnmapViewOfFile(view_); view_ = nullptr; }
+        if (hMap_) { CloseHandle(hMap_); hMap_ = nullptr; }
+    }
+private:
+    HANDLE hMap_ = nullptr;
+    char* view_ = nullptr;
+};
+
+// Тачпад DualSense как мышь в режиме Xbox: свайп двигает курсор, короткий тап — ЛКМ, двумя пальцами — ПКМ.
+class TouchpadMouse {
+public:
+    void feed(const uint8_t usb[64], DWORD nowMs) {
+        const bool d0 = (usb[33] & 0x80) == 0;
+        const bool d1 = (usb[37] & 0x80) == 0;
+        const int x0 = usb[34] | ((usb[35] & 0x0F) << 8);
+        const int y0 = (usb[35] >> 4) | (usb[36] << 4);
+        if (d0) {
+            if (!down_) {
+                down_ = true;
+                twoFinger_ = d1;
+                startMs_ = nowMs;
+                prevX_ = x0;
+                prevY_ = y0;
+                moved_ = 0;
+                accX_ = accY_ = 0.0f;
+            } else {
+                if (d1) twoFinger_ = true;
+                int dx = x0 - prevX_;
+                int dy = y0 - prevY_;
+                prevX_ = x0;
+                prevY_ = y0;
+                if (std::abs(dx) < 300 && std::abs(dy) < 300) {
+                    moved_ += std::abs(dx) + std::abs(dy);
+                    accX_ += dx * 0.72f;
+                    accY_ += dy * 0.72f;
+                    int mx = int(accX_);
+                    int my = int(accY_);
+                    if (mx != 0 || my != 0) {
+                        accX_ -= mx;
+                        accY_ -= my;
+                        INPUT in{};
+                        in.type = INPUT_MOUSE;
+                        in.mi.dx = mx;
+                        in.mi.dy = my;
+                        in.mi.dwFlags = MOUSEEVENTF_MOVE;
+                        SendInput(1, &in, sizeof(in));
+                    }
+                }
+            }
+        } else if (down_) {
+            down_ = false;
+            if (nowMs - startMs_ < 230 && moved_ < 28) {
+                INPUT in[2] = {};
+                in[0].type = in[1].type = INPUT_MOUSE;
+                in[0].mi.dwFlags = twoFinger_ ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+                in[1].mi.dwFlags = twoFinger_ ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+                SendInput(2, in, sizeof(in));
+            }
+        }
+    }
+    void reset() { down_ = false; }
+private:
+    bool down_ = false, twoFinger_ = false;
+    DWORD startMs_ = 0;
+    int prevX_ = 0, prevY_ = 0, moved_ = 0;
+    float accX_ = 0.0f, accY_ = 0.0f;
+};
 
 // Fuente de muestras para el bucle de envío: entrega 64 bytes por reporte.
 class HapticSource {
@@ -1086,6 +1183,29 @@ static bool ignoredForeground(const std::string& exe) {
 }
 
 // Muestra la batería del mando (sirve también con ds5haptics corriendo en segundo plano).
+static int cmdTestTriggers(const Options& opt, const std::string& lArg, const std::string& rArg, int strengthPct = 50) {
+    int l = ds5::parseTriggerPreset(lArg);
+    int r = ds5::parseTriggerPreset(rArg);
+    if (l < 0) l = ds5::kTrigOff;
+    if (r < 0) r = ds5::kTrigOff;
+    HidDevice dev;
+    if (!openDevice(opt, dev)) return 1;
+    auto sendTrg = [&](int lp, int rp) {
+        uint8_t usb[ds5::kUsbOutSize] = {};
+        usb[0] = 0x02;
+        usb[1] = 0x04 | 0x08;
+        ds5::fillTriggerEffect(usb + 11, rp, strengthPct);
+        ds5::fillTriggerEffect(usb + 22, lp, strengthPct);
+        uint8_t bt[ds5::kMainReportSize];
+        if (ds5::usbOutputToBt(usb, sizeof(usb), 0, bt))
+            dev.write(bt, sizeof(bt), opt.setOutputReport, 100);
+    };
+    sendTrg(l, r);
+    for (int i = 0; i < 40 && !g_stop; ++i) Sleep(100);
+    sendTrg(ds5::kTrigOff, ds5::kTrigOff);
+    return 0;
+}
+
 static int cmdBattery(const Options& opt) {
     HidDevice dev;
     if (!openDevice(opt, dev)) return 1;
@@ -1183,6 +1303,7 @@ static int cmdVirtual(const Options& opt) {
     std::atomic<float> lightPulse{0.0f};   // intensidad de la háptica del momento (para el ritmo)
     std::atomic<float> voiceVolume{2.0f};
     std::atomic<bool> shakeOn{true}, micStatsOn{true}, dsxOn{true};
+    bool steamNoticeOn = true;
     std::string statsHotkey;
     {
         ensureIni();
@@ -1199,10 +1320,74 @@ static int cmdVirtual(const Options& opt) {
             micStatsOn = p0.micButtonStats;
             statsHotkey = p0.statsHotkey;
             dsxOn = p0.dsxMods;
+            steamNoticeOn = p0.steamNotice;
         }
     }
     ds5::AudioDefaultGuard audioGuard;
     audioGuard.snapshot();   // la salida y el micrófono de antes de que aparezca el mando
+
+    std::mutex logMu;
+    std::atomic<ds5ui::Tray*> trayPtr{nullptr};   // para que el botón de micrófono abra las estadísticas
+    std::atomic<int> trayModeReq{-1};
+    LiveStatusShare statusShare;
+    statusShare.open();
+    statusShare.write("bt=0\nmode=ps5\nbattery=-1\ncharging=0\ngame=\nprofile=\npreset=\n");
+
+    // Ícono en la bandeja, aviso de Steam Input y cuadro de estadísticas: arrancan ANTES
+    // de esperar el mando o usbip-win2, para que el ícono esté siempre visible desde el segundo 0.
+    ds5ui::Tray tray;
+    auto applyHotkey = [&](const std::string& text) {
+        unsigned mods = 0, vk = 0;
+        std::string label;
+        if (!ds5::ProfileSet::trim(text).empty() && !ds5::parseHotkey(text, mods, vk, &label)) {
+            std::printf(tr("\natajo_estadisticas = \"%s\" no se entiende; sin atajo de teclado.\n", "\nstats_hotkey = \"%s\" not understood; no keyboard shortcut.\n"), text.c_str());
+            mods = vk = 0;
+            label.clear();
+        }
+        tray.setHotkey(mods, vk, label);
+    };
+    if (!opt.noTray) {
+        applyHotkey(statsHotkey);
+        ds5ui::Tray::Callbacks tcb;
+        tcb.exit = [] { g_stop = true; };
+        tcb.settings = [] {
+            const std::wstring dir = selfDir();
+            const std::wstring exe = dir + L"\\SettingsLauncher.exe";
+            const std::wstring cmd = dir + L"\\Settings.cmd";
+            const bool hasExe = GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES;
+            const std::wstring& target = hasExe ? exe : cmd;
+            const int show = hasExe ? SW_SHOWNORMAL : SW_HIDE;
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, dir.c_str(), show)) <= 32) {
+                MessageBoxW(nullptr, ds5::trw(L"No se pudieron abrir los ajustes. Compruebe que Settings.cmd esté junto a ds5haptics.exe.", L"Could not open settings. Make sure Settings.cmd is next to ds5haptics.exe."),
+                            L"ds5haptics", MB_OK | MB_ICONERROR);
+            }
+        };
+        tcb.openLog = [] {
+            const std::wstring log = selfDir() + L"\\ds5haptics.log";
+            ShellExecuteW(nullptr, L"open", log.c_str(), nullptr, selfDir().c_str(), SW_SHOWNORMAL);
+        };
+        tcb.setMode = [&](int m) { trayModeReq = m; };
+        tcb.autostartOn = [] { return autostartIsOn(); };
+        tcb.setAutostart = [&](bool on) {
+            bool ok = autostartSet(on);
+            std::lock_guard<std::mutex> lg(logMu);
+            std::printf(tr("\nInicio con Windows %s%s.\n", "\nStart with Windows %s%s.\n"), on ? tr("activado", "on") : tr("desactivado", "off"), ok ? "" : tr(" (no se pudo cambiar)", " (could not be changed)"));
+            std::fflush(stdout);
+        };
+        tcb.log = [&](const std::string& m) {
+            std::lock_guard<std::mutex> lg(logMu);
+            std::printf("\n%s\n", m.c_str());
+            std::fflush(stdout);
+        };
+        tray.start(tcb);
+        trayPtr = &tray;
+        if (steamNoticeOn) {
+            const std::wstring dir = selfDir();
+            const std::wstring exe = dir + L"\\SettingsLauncher.exe";
+            if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES)
+                ShellExecuteW(nullptr, L"open", exe.c_str(), L"--steam-notice", dir.c_str(), SW_SHOWNORMAL);
+        }
+    }
 
     if (opt.wait) {
         bool told = false;
@@ -1211,9 +1396,9 @@ static int cmdVirtual(const Options& opt) {
             for (const auto& d : enumerateDualSense()) found |= d.bluetooth;
             if (found) break;
             if (!told) { std::printf(tr("Esperando a que prendas el DualSense (botón PS)...\n", "Waiting for you to turn on the DualSense (PS button)...\n")); std::fflush(stdout); told = true; }
-            Sleep(2000);
+            Sleep(1000);
         }
-        if (g_stop) return 0;
+        if (g_stop) { trayPtr = nullptr; tray.stop(); return 0; }
     }
 
     HidDevice dev;
@@ -1238,7 +1423,6 @@ static int cmdVirtual(const Options& opt) {
     std::atomic<unsigned> outErrors{0};
     std::atomic<unsigned> outLogged{0};
     std::atomic<bool> btLost{false};
-    std::mutex logMu;
     std::map<uint8_t, bool> featLogged;
     ds5::VirtualDualSense::Callbacks cb;
     cb.getFeature = [&](uint8_t id, std::vector<uint8_t>& out) {
@@ -1422,6 +1606,9 @@ static int cmdVirtual(const Options& opt) {
     // reporte completo con ceros y suena un zumbido intermitente (probado). Quedan 64.
     std::atomic<int> fastSimBytes{64};
     std::atomic<int> simSens{5};
+    std::atomic<int> simAmbient{30};
+    std::atomic<int> profTrigL{ds5::kTrigOff}, profTrigR{ds5::kTrigOff}, profTrigStrength{50}, profLightColor{-1};
+    std::atomic<bool> profTrigKick{true}, touchpadMouseOn{true};
 #ifdef DS5_WITH_OPUS
     const bool speakerOn = opt.speaker;
     ds5::SpeakerFifo speakerFifo;
@@ -1488,12 +1675,29 @@ static int cmdVirtual(const Options& opt) {
     };
     ds5::VirtualDS4 vps4(pcb);
     ds5::VirtualXbox360 vxbox(pcb);
-    // Color de la barra de luz según el modo: azul PS5, violeta PS4, verde Xbox
+    // Color de la barra de luz según el modo (o color personalizado del perfil/juego)
     auto modeLight = [&] {
+        int c = profLightColor.load();
+        if (c >= 0) {
+            setLightbar(dev, opt, uint8_t((c >> 16) & 0xFF), uint8_t((c >> 8) & 0xFF), uint8_t(c & 0xFF));
+            return;
+        }
         int m = padMode;
         if (m == ds5::kModePs4) setLightbar(dev, opt, 0x80, 0x00, 0xFF);
         else if (m == ds5::kModeXbox) setLightbar(dev, opt, 0x10, 0xD0, 0x10);
         else setLightbar(dev, opt, 0x00, 0x30, 0xFF);
+    };
+    auto applyCustomTriggers = [&](int lPreset, int rPreset) {
+        if (opt.noOutput || btLost) return;
+        uint8_t r[ds5::kUsbOutSize] = {};
+        r[0] = 0x02;
+        r[1] = 0x04 | 0x08;   // valid_flag0: right + left adaptive triggers
+        const int str = profTrigStrength.load();
+        ds5::fillTriggerEffect(r + 11, rPreset, str);
+        ds5::fillTriggerEffect(r + 22, lPreset, str);
+        trigR = r[11];
+        trigL = r[22];
+        forwardOutput(r, sizeof(r));
     };
 
     // Mods hechos para DSX (experimental): mandan por UDP los gatillos y el color de la luz.
@@ -1550,8 +1754,8 @@ static int cmdVirtual(const Options& opt) {
 
     // Lector del mando real por Bluetooth (se reconecta solo si el mando se va y vuelve)
     std::atomic<unsigned> inputs{0};
-    std::atomic<ds5ui::Tray*> trayPtr{nullptr};   // para que el botón de micrófono abra las estadísticas
-    std::atomic<DWORD> lastPlayMs{0};             // última vez que el jugador usó el mando (modo automático)
+    std::atomic<DWORD> lastPlayMs{GetTickCount()}; // última vez que el jugador usó el mando (modo automático / reposo)
+    std::atomic<bool> wakeLightReq{false};
     std::atomic<unsigned> shakeRequests{0};
     std::thread btThread([&] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -1561,6 +1765,7 @@ static int cmdVirtual(const Options& opt) {
         ds5::BatteryInfo battShown, battCandidate;
         DWORD battSince = 0;
         ds5::Gestures gestures;
+        TouchpadMouse tpMouse;
         gestures.reset(GetTickCount());
         while (!g_stop) {
             if (btLost) {
@@ -1620,15 +1825,22 @@ static int cmdVirtual(const Options& opt) {
                 // Gestos: el botón de micrófono muestra las estadísticas (el juego también lo recibe);
                 // agitar el mando cambia de modo (lo resuelve el hilo principal)
                 ds5::Gestures::Events ge = gestures.feed(usb, GetTickCount());
-                if (ge.playing) lastPlayMs = GetTickCount();
+                if (ge.playing) {
+                    lastPlayMs = GetTickCount();
+                    if (g_idleDimmed.exchange(false)) wakeLightReq = true;
+                }
                 if (ge.micPressed && micStatsOn) {
                     if (ds5ui::Tray* tp = trayPtr.load()) tp->toggleStats();
                 }
                 if (ge.shaken && shakeOn) ++shakeRequests;
                 switch (padMode.load()) {
-                    case ds5::kModePs4: vps4.pushInput(usb); break;
-                    case ds5::kModeXbox: vxbox.pushInput(usb); break;
-                    default: vds.pushInput(usb);
+                    case ds5::kModePs4: vps4.pushInput(usb); tpMouse.reset(); break;
+                    case ds5::kModeXbox:
+                        vxbox.pushInput(usb);
+                        if (touchpadMouseOn.load(std::memory_order_relaxed)) tpMouse.feed(usb, GetTickCount());
+                        else tpMouse.reset();
+                        break;
+                    default: vds.pushInput(usb); tpMouse.reset();
                 }
                 ++inputs;
                 // Batería (el valor tiene que mantenerse 3 s, para no oscilar entre dos niveles)
@@ -1706,10 +1918,10 @@ static int cmdVirtual(const Options& opt) {
         // se manda nada (la radio Bluetooth del mando descansa). Con el primer sonido se vuelve
         // a mandar enseguida. Los ~0,3 s dejan terminar las colas de los efectos.
         int quietRun = 0;
-        constexpr int kQuietReports = 28;   // ~0,3 s de reportes de 10,7 ms
+        constexpr int kQuietReports = 14;   // ~0,15 s de reportes de 10,7 ms (ahorra más batería)
         auto hapticSilent = [](const int8_t* c, size_t n) {
             for (size_t i = 0; i < n; ++i)
-                if (c[i] > 1 || c[i] < -1) return false;
+                if (c[i] > 2 || c[i] < -2) return false;
             return true;
         };
         auto skipQuiet = [&](bool silent) {
@@ -1961,9 +2173,9 @@ static int cmdVirtual(const Options& opt) {
         int rc = 1;
         // Al iniciar Windows el servicio de usbip-win2 puede tardar: reintentar
         for (int attempt = 0; attempt < attempts && !g_stop; ++attempt) {
-            if (attempt) Sleep(3000);
+            if (attempt) Sleep(2000);
             out.clear();
-            rc = runProgram(usbip, L"attach -r 127.0.0.1 -b 1-1", out, 20000);
+            rc = runProgram(usbip, L"attach -r 127.0.0.1 -b 1-1", out, 8000);
             if (rc == 0 || server.imported()) break;
         }
         while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
@@ -1989,7 +2201,8 @@ static int cmdVirtual(const Options& opt) {
     bool closingGame = false;   // el cambio de modo es porque se cerró el juego
     auto switchMode = [&](int m) {
         if (m == padMode) return;
-        std::printf(tr("\nCambiando el mando virtual a modo %s...\n", "\nSwitching the virtual controller to %s mode...\n"), describeMode(m));
+        std::printf("\n%s", logStamp().c_str());
+        std::printf(tr("Cambiando el mando virtual a modo %s...\n", "Switching the virtual controller to %s mode...\n"), describeMode(m));
         std::fflush(stdout);
         { std::lock_guard<std::mutex> lk(histMu); outByKind.clear(); }
         dsxRelease();   // los gatillos de un mod no quedan puestos en el modo nuevo
@@ -2028,7 +2241,7 @@ static int cmdVirtual(const Options& opt) {
         }
         std::printf(tr("Modo del mando virtual: %s.\n", "Virtual controller mode: %s.\n"), describeMode(padMode));
     }
-    attachVirtual(opt.wait ? 10 : 1);
+    attachVirtual(opt.wait ? 4 : 1);
     say(kSayOn, 0);
     if (padMode != ds5::kModePs5)
         std::printf(tr("Mientras esto esté abierto, Windows ve el mando de compatibilidad elegido.\n"
@@ -2052,57 +2265,19 @@ static int cmdVirtual(const Options& opt) {
     unsigned lastInputs = 0;
     DWORD lastT = GetTickCount();
     std::fflush(stdout);
-
-    // Ícono en la bandeja y cuadro de estadísticas (botón de micrófono o atajo de teclado)
-    ds5ui::Tray tray;
-    auto applyHotkey = [&](const std::string& text) {
-        unsigned mods = 0, vk = 0;
-        std::string label;
-        if (!ds5::ProfileSet::trim(text).empty() && !ds5::parseHotkey(text, mods, vk, &label)) {
-            std::printf(tr("\natajo_estadisticas = \"%s\" no se entiende; sin atajo de teclado.\n", "\nstats_hotkey = \"%s\" not understood; no keyboard shortcut.\n"), text.c_str());
-            mods = vk = 0;
-            label.clear();
-        }
-        tray.setHotkey(mods, vk, label);
-    };
-    if (!opt.noTray) {
-        applyHotkey(statsHotkey);
-        ds5ui::Tray::Callbacks tcb;
-        tcb.exit = [] { g_stop = true; };
-        tcb.settings = [] {
-            const std::wstring dir = selfDir();
-            const std::wstring launcher = dir + L"\\Settings.cmd";
-            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", launcher.c_str(), nullptr, dir.c_str(), SW_HIDE)) <= 32) {
-                MessageBoxW(nullptr, ds5::trw(L"No se pudieron abrir los ajustes. Compruebe que Settings.cmd esté junto a ds5haptics.exe.", L"Could not open settings. Make sure Settings.cmd is next to ds5haptics.exe."),
-                            L"ds5haptics", MB_OK | MB_ICONERROR);
-            }
-        };
-        tcb.autostartOn = [] { return autostartIsOn(); };
-        tcb.setAutostart = [&](bool on) {
-            bool ok = autostartSet(on);
-            std::lock_guard<std::mutex> lg(logMu);
-            std::printf(tr("\nInicio con Windows %s%s.\n", "\nStart with Windows %s%s.\n"), on ? tr("activado", "on") : tr("desactivado", "off"), ok ? "" : tr(" (no se pudo cambiar)", " (could not be changed)"));
-            std::fflush(stdout);
-        };
-        tcb.log = [&](const std::string& m) {
-            std::lock_guard<std::mutex> lg(logMu);
-            std::printf("\n%s\n", m.c_str());
-            std::fflush(stdout);
-        };
-        tray.start(tcb);
-        trayPtr = &tray;
-    }
     // Perfiles: se recarga ds5haptics.ini si cambia y se mira el juego en primer plano
     ensureIni();
     ds5::ProfileSet profiles;
     FILETIME iniTime{};
-    std::string currentGame, currentProfile = "?";
+    std::string currentGame, currentProfile = "?", currentPresetGenre;
     DWORD currentPid = 0;
     unsigned tick = 0;
-    // Xbox automático: ¿el juego le habló al DualSense virtual (calibración, luces, gatillos)?
+    // Modo automático (PS5 -> PS4 -> Xbox): vigila si el juego le habló al DualSense o al DualShock 4
     DWORD lastDsActivity = 0;                 // última vez que alguien usó el DualSense virtual
     unsigned lastDsCount = vds.outputs() + vds.featureRequests();
-    bool autoWatching = false;                // esperando a ver si el juego usa el DualSense
+    DWORD lastDs4Activity = 0;                // última vez que alguien usó el DualShock 4 virtual
+    unsigned lastDs4Count = vps4.outputs() + vps4.featureRequests();
+    int autoStage = 0;                        // 0 = inactivo, 1 = vigilando PS5, 2 = probando PS4 antes de Xbox
     DWORD autoSince = 0, autoTick = 0, autoPlayedMs = 0;   // autoPlayedMs: tiempo usando el mando desde entonces
     int autoOverride = -1;                    // modo decidido automáticamente para el juego actual
     DWORD kAutoWaitMs = 50000;                // espera_automatico (se toma del ini)
@@ -2126,24 +2301,36 @@ static int cmdVirtual(const Options& opt) {
         simHapOn = v.simHaptics && !opt.noHaptics;
         simSpkOn = v.simSpeaker && speakerOn;
         simSens = v.sensitivity;
+        simAmbient = v.hapticAmbient;
         simVoices = v.speakerVoices;
+        profTrigL = v.triggerL;
+        profTrigR = v.triggerR;
+        profTrigStrength = v.triggerStrength;
+        profTrigKick = v.triggerKick;
+        touchpadMouseOn = profiles.touchpadMouse;
+        currentPresetGenre = v.autoPresetGenre ? v.autoPresetGenre : "";
+        bool colorChanged = profLightColor.exchange(v.lightColor) != v.lightColor;
         fastSim = profiles.fastHaptics;
         voiceOn = profiles.voice;
         voiceVolume = profiles.voiceVolume;
         restoreAudioOn = profiles.restoreAudio;
         saverOn = profiles.batterySaver;
-        if (g_lightPct.exchange(profiles.lightBrightness) != profiles.lightBrightness && !opt.noOutput) {
+        if ((g_lightPct.exchange(profiles.lightBrightness) != profiles.lightBrightness || colorChanged) && !opt.noOutput) {
             modeLight();          // volver a mandar el color con el brillo nuevo
             replayGameState();    // (y el del juego, si puso uno)
         }
         const int wantMode = opt.mode >= 0 ? opt.mode : v.mode;
-        std::printf(tr("\nPerfil %s%s%s: modo %s, parlante x%.1f, háptica x%.1f%s\n", "\nProfile %s%s%s: mode %s, speaker x%.1f, haptics x%.1f%s\n"),
+        std::printf("\n%s", logStamp().c_str());
+        std::printf(tr("Perfil %s%s%s: modo %s, parlante x%.1f, háptica x%.1f%s%s\n", "Profile %s%s%s: mode %s, speaker x%.1f, haptics x%.1f%s%s\n"),
                     matched.empty() ? "general" : ("[" + matched + "]").c_str(),
                     currentGame.empty() ? "" : tr(" para ", " for "), currentGame.c_str(), ds5::padModeName(wantMode),
-                    v.speakerGain, v.hapticGain, v.maxSpeakerVolume ? tr(", volumen del mando al máximo", ", controller volume at maximum") : "");
+                    v.speakerGain, v.hapticGain, v.maxSpeakerVolume ? tr(", volumen del mando al máximo", ", controller volume at maximum") : "",
+                    v.autoPresetGenre ? (std::string(" [") + v.autoPresetGenre + "]").c_str() : "");
         std::fflush(stdout);
         if (wantMode != padMode) switchMode(wantMode);
         else if (maxChanged) replayGameState();   // reenviar el volumen con el ajuste nuevo
+        const bool dsxRecent = dsxPackets > 0 && GetTickCount() - dsxLastMs < 30000;
+        if (padMode != ds5::kModePs5 && !dsxRecent) applyCustomTriggers(profTrigL.load(), profTrigR.load());
     };
     {
         std::string text;
@@ -2163,6 +2350,7 @@ static int cmdVirtual(const Options& opt) {
         c.haptics = simHapOn;
         c.speaker = simSpkOn;
         c.sensitivity = simSens;
+        c.ambientPct = simAmbient;
         c.hapticGain = profHapticGain;
         c.speakerGain = profSpeakerGain;
         c.speakerVoices = simVoices;
@@ -2216,14 +2404,66 @@ static int cmdVirtual(const Options& opt) {
 
     bool wasImported = false;
     DWORD importedSince = 0;
+    unsigned lastKickImpacts = 0;
+    DWORD lastKickMs = 0;
+    bool kickActive = false;
     while (!g_stop) {
-        Sleep(500);
+        Sleep(250);
+        // Retroceso dinámico en los gatillos (trigger_kick) al detectar golpes fuertes en modo PS4/Xbox
+        // Con cooldown de 400 ms para ahorrar batería de los motores de gatillos
+        {
+            const bool dsxRecent = dsxPackets > 0 && GetTickCount() - dsxLastMs < 30000;
+            if (padMode != ds5::kModePs5 && profTrigKick && simRunning && !btLost && !dsxRecent) {
+                unsigned imp = simFx.impacts();
+                DWORD nowK = GetTickCount();
+                if (imp != lastKickImpacts) {
+                    lastKickImpacts = imp;
+                    if (!kickActive && nowK - lastKickMs >= 400) {
+                        applyCustomTriggers(profTrigL.load(), ds5::kTrigVibrate);
+                        kickActive = true;
+                        lastKickMs = nowK;
+                    }
+                } else if (kickActive) {
+                    applyCustomTriggers(profTrigL.load(), profTrigR.load());
+                    kickActive = false;
+                }
+            } else if (kickActive) {
+                kickActive = false;
+                if (padMode != ds5::kModePs5 && !dsxRecent) applyCustomTriggers(profTrigL.load(), profTrigR.load());
+            }
+        }
+        // Despertar luz tras inactividad o apagarla si pasó idle_light_off minutos
+        if (wakeLightReq.exchange(false) && !opt.noOutput && !btLost) {
+            modeLight();
+            replayGameState();
+        }
+        if (profiles.idleLightOffMin > 0 && !btLost && !opt.noOutput) {
+            const DWORD idleMs = GetTickCount() - lastPlayMs.load();
+            if (!g_idleDimmed.load() && idleMs >= DWORD(profiles.idleLightOffMin) * 60000u) {
+                g_idleDimmed = true;
+                modeLight();
+            }
+        } else if (g_idleDimmed.exchange(false) && !btLost && !opt.noOutput) {
+            modeLight();
+            replayGameState();
+        }
+        // Cambio de modo pedido desde el menú de la bandeja
+        {
+            int tm = trayModeReq.exchange(-1);
+            if (tm >= 0 && opt.mode < 0 && tm != padMode) {
+                autoOverride = tm;
+                autoStage = 0;
+                std::printf("\n%s", logStamp().c_str());
+                std::printf(tr("Modo cambiado desde la bandeja: %s\n", "Mode switched from tray: %s\n"), ds5::padModeName(tm));
+                applyProfile(true);
+            }
+        }
         // Agitar el mando: siguiente modo (xbox -> ps4 -> ps5 -> xbox), anotado en el perfil del juego
         if (shakeRequests.exchange(0) && shakeOn && opt.mode < 0) {
             const int cur = padMode;
             const int next = cur == ds5::kModeXbox ? ds5::kModePs4 : cur == ds5::kModePs4 ? ds5::kModePs5 : ds5::kModeXbox;
             autoOverride = next;
-            autoWatching = false;
+            autoStage = 0;
             std::printf(tra("\nMando agitado: paso a modo %s", "\nController shaken: switching to %s mode", "\nAgitaste el joystick: pasamos a modo %s"),
                         ds5::padModeName(next));
             if (!currentGame.empty()) {
@@ -2265,7 +2505,7 @@ static int cmdVirtual(const Options& opt) {
                 std::printf(tr("\nWindows había elegido al mando como dispositivo de audio: vuelvo a %s.\n", "\nWindows had picked the controller as an audio device: switching back to %s.\n"),
                             narrow(done).c_str());
         }
-        if (++tick % 4 == 0) {   // cada 2 s
+        if (++tick % 8 == 0) {   // cada 2 s
             std::string text;
             FILETIME t{};
             if (readIni(text, t) && CompareFileTime(&t, &iniTime) != 0) {
@@ -2280,7 +2520,7 @@ static int cmdVirtual(const Options& opt) {
                 closingGame = true;
                 currentGame.clear();
                 currentPid = 0;
-                autoWatching = false;
+                autoStage = 0;
                 autoOverride = -1;
                 applyProfile(true);
                 closingGame = false;
@@ -2297,10 +2537,10 @@ static int cmdVirtual(const Options& opt) {
                 currentGame = fg;
                 currentPid = fgPid;
                 autoOverride = -1;
-                autoWatching = false;
+                autoStage = 0;
                 std::printf(tr("\nJuego en primer plano: %s\n", "\nGame in the foreground: %s\n"), fg.c_str());
                 applyProfile(true);
-                // Modo automático (xbox o ps4): solo para juegos sin "modo" en su perfil, con el modo general en ps5
+                // Modo automático (PS5 -> PS4 -> Xbox): solo para juegos sin "modo" en su perfil, con el modo general en ps5
                 if (profiles.autoXbox && opt.mode < 0 && profiles.explicitMode(fg) < 0 &&
                     profiles.general.mode == ds5::kModePs5 && padMode == ds5::kModePs5 &&
                     !usedDualSense.count(ds5::ProfileSet::baseName(fg))) {
@@ -2313,7 +2553,7 @@ static int cmdVirtual(const Options& opt) {
                     bool dsSinceStart = age && (nowA - dsPresentSince.load()) >= age + 3000;
                     if (usedSinceStart) usedDualSense[ds5::ProfileSet::baseName(fg)] = true;
                     else if (dsSinceStart) {
-                        autoWatching = true;
+                        autoStage = 1;
                         autoSince = autoTick = nowA;
                         autoPlayedMs = 0;
                         std::printf(tr("Juego sin perfil: miro si usa el DualSense mientras jugás (%u s usando el mando; las cargas no cuentan). Si no, paso a modo %s.\n",
@@ -2323,12 +2563,14 @@ static int cmdVirtual(const Options& opt) {
                 }
             }
         }
-        // Actividad del juego sobre el DualSense virtual (pedidos de calibración, luces, gatillos)
+        // Actividad del juego sobre DualSense (PS5) o DualShock 4 (PS4)
         {
             unsigned c = vds.outputs() + vds.featureRequests();
             if (c != lastDsCount) { lastDsCount = c; lastDsActivity = GetTickCount(); }
+            unsigned c4 = vps4.outputs() + vps4.featureRequests();
+            if (c4 != lastDs4Count) { lastDs4Count = c4; lastDs4Activity = GetTickCount(); }
         }
-        if (autoWatching) {
+        if (autoStage == 1) {
             DWORD nowA = GetTickCount();
             // Solo cuenta el tiempo en que el jugador usa el mando: la primera vez muchos juegos
             // compilan shaders o cargan un buen rato antes de abrir el mando, y eso no es "no usar
@@ -2336,22 +2578,67 @@ static int cmdVirtual(const Options& opt) {
             if (nowA - lastPlayMs.load() < 1500) autoPlayedMs += nowA - autoTick;
             autoTick = nowA;
             if (lastDsActivity && lastDsActivity >= autoSince) {
-                autoWatching = false;
+                autoStage = 0;
                 usedDualSense[ds5::ProfileSet::baseName(currentGame)] = true;
                 std::printf(tr("\n%s usa el DualSense: queda en modo PS5.\n", "\n%s uses the DualSense: staying in PS5 mode.\n"), currentGame.c_str());
             } else if (autoPlayedMs >= kAutoWaitMs && !usesGamepadApi(currentPid)) {
-                autoWatching = false;
+                autoStage = 0;
                 std::printf(tr("\n%s no usa mandos: no cambio nada.\n", "\n%s does not use controllers: nothing changed.\n"), currentGame.c_str());
             } else if (autoPlayedMs >= kAutoWaitMs) {
-                autoWatching = false;
-                autoOverride = profiles.autoMode == ds5::kModePs4 ? ds5::kModePs4 : ds5::kModeXbox;
-                std::printf(tra("\n%s no usó el DualSense en %u s de juego: paso a modo %s", "\n%s did not use the DualSense in %u s of play: switching to %s mode",
-                                "\n%s no banca el DualSense (%u s jugando sin usarlo): lo hacemos pasar por un mando %s"), currentGame.c_str(),
-                            unsigned(kAutoWaitMs / 1000), ds5::padModeName(autoOverride));
-                if (appendIni(ds5::autoProfileBlock(currentGame, autoOverride))) {
+                if (profiles.autoMode == ds5::kAutoCascade) {
+                    // Cascada: probar primero PS4 antes de caer a Xbox (sin guardar todavía en el .ini)
+                    autoStage = 2;
+                    autoOverride = ds5::kModePs4;
+                    autoSince = autoTick = nowA;
+                    autoPlayedMs = 0;
+                    lastDs4Count = vps4.outputs() + vps4.featureRequests();
+                    std::printf("\n%s", logStamp().c_str());
+                    std::printf(tr("%s no usó el DualSense: pruebo modo PS4 (DualShock 4) antes de pasar a Xbox.\n",
+                                   "%s did not use DualSense: trying PS4 (DualShock 4) mode before Xbox.\n"), currentGame.c_str());
+                    applyProfile(true);
+                } else {
+                    autoStage = 0;
+                    autoOverride = profiles.autoMode == ds5::kModePs4 ? ds5::kModePs4 : ds5::kModeXbox;
+                    std::printf(tra("\n%s no usó el DualSense en %u s de juego: paso a modo %s", "\n%s did not use the DualSense in %u s of play: switching to %s mode",
+                                    "\n%s no banca el DualSense (%u s jugando sin usarlo): lo hacemos pasar por un mando %s"), currentGame.c_str(),
+                                unsigned(kAutoWaitMs / 1000), ds5::padModeName(autoOverride));
+                    if (appendIni(ds5::autoProfileBlock(currentGame, autoOverride))) {
+                        std::printf(tr(" y lo anoto en ds5haptics.ini como [%s].\n", " and saving it in ds5haptics.ini as [%s].\n"),
+                                    ds5::ProfileSet::baseName(currentGame).c_str());
+                        std::string t2;
+                        if (readIni(t2, iniTime)) profiles = ds5::ProfileSet::parse(t2);
+                    } else {
+                        std::printf(tr(" (no pude anotarlo en ds5haptics.ini).\n", " (could not save it in ds5haptics.ini).\n"));
+                    }
+                    std::printf(tr("Si el juego no toma el mando, reinicialo.\n", "If the game does not pick up the controller, restart it.\n"));
+                    applyProfile(true);
+                }
+            }
+        } else if (autoStage == 2) {
+            DWORD nowA = GetTickCount();
+            if (nowA - lastPlayMs.load() < 1500) autoPlayedMs += nowA - autoTick;
+            autoTick = nowA;
+            const DWORD ps4WaitMs = std::min<DWORD>(kAutoWaitMs, 30000);
+            if (lastDs4Activity && lastDs4Activity >= autoSince) {
+                autoStage = 0;
+                std::printf("\n%s", logStamp().c_str());
+                std::printf(tr("%s usa DualShock 4: queda en modo PS4", "%s uses DualShock 4: staying in PS4 mode"), currentGame.c_str());
+                if (appendIni(ds5::autoProfileBlock(currentGame, ds5::kModePs4))) {
                     std::printf(tr(" y lo anoto en ds5haptics.ini como [%s].\n", " and saving it in ds5haptics.ini as [%s].\n"),
                                 ds5::ProfileSet::baseName(currentGame).c_str());
-                    // Evitar que la recarga del archivo cuente como un cambio hecho a mano
+                    std::string t2;
+                    if (readIni(t2, iniTime)) profiles = ds5::ProfileSet::parse(t2);
+                } else {
+                    std::printf(".\n");
+                }
+            } else if (autoPlayedMs >= ps4WaitMs) {
+                autoStage = 0;
+                autoOverride = ds5::kModeXbox;
+                std::printf("\n%s", logStamp().c_str());
+                std::printf(tr("%s no usó DualShock 4: paso a modo Xbox", "%s did not use DualShock 4: switching to Xbox mode"), currentGame.c_str());
+                if (appendIni(ds5::autoProfileBlock(currentGame, ds5::kModeXbox))) {
+                    std::printf(tr(" y lo anoto en ds5haptics.ini como [%s].\n", " and saving it in ds5haptics.ini as [%s].\n"),
+                                ds5::ProfileSet::baseName(currentGame).c_str());
                     std::string t2;
                     if (readIni(t2, iniTime)) profiles = ds5::ProfileSet::parse(t2);
                 } else {
@@ -2378,6 +2665,7 @@ static int cmdVirtual(const Options& opt) {
             st.mode = pmS;
             st.game = currentGame;
             st.profile = currentProfile == "?" ? "" : currentProfile;
+            st.presetGenre = currentPresetGenre;
             st.battery = batteryPct;
             st.charging = batteryCharging;
             st.full = batteryCharging && batteryPct >= 100;
@@ -2403,6 +2691,8 @@ static int cmdVirtual(const Options& opt) {
             }
             st.speakerEnabled = speakerOn;
             st.speakerStreaming = vds.speakerStreaming() || (pmS != ds5::kModePs5 && simRunning && simSpkOn);
+            st.simRunning = pmS != ds5::kModePs5 && simRunning;
+            st.simSpeaker = simSpkOn;
             st.gameVolume = lastGameVolume;
             st.volumeForced = profMaxVolume;
             st.speakerGain = profSpeakerGain;
@@ -2411,6 +2701,17 @@ static int cmdVirtual(const Options& opt) {
             st.dsxMod = dsxPackets > 0 && GetTickCount() - dsxLastMs < 30000;
             st.gameOutputs = vds.outputs();
             tray.update(st);
+        }
+        // Обновлять живой статус для окна настроек
+        {
+            std::string sh = "bt=" + std::string(btLost ? "0" : "1") +
+                             "\nmode=" + ds5::padModeName(padMode.load()) +
+                             "\nbattery=" + std::to_string(batteryPct.load()) +
+                             "\ncharging=" + std::string(batteryCharging.load() ? "1" : "0") +
+                             "\ngame=" + currentGame +
+                             "\nprofile=" + (currentProfile == "?" ? "" : currentProfile) +
+                             "\npreset=" + currentPresetGenre + "\n";
+            statusShare.write(sh);
         }
         if (opt.quiet) continue;
         int bars = int(pk * 10 + 0.5f);
@@ -2620,7 +2921,12 @@ int wmain(int argc, wchar_t** wargv) {
     if (cmd == "virtual") {
         if (!opt.logFile.empty()) {
             FILE* f = _wfreopen(widen(opt.logFile).c_str(), L"w", stdout);
-            if (f) { setvbuf(stdout, nullptr, _IOLBF, 1024); std::printf(tr("ds5haptics en segundo plano\n", "ds5haptics in the background\n")); }
+            if (f) {
+                g_logTimestamps = true;
+                setvbuf(stdout, nullptr, _IOLBF, 1024);
+                std::printf("%s", logStamp().c_str());
+                std::printf(tr("ds5haptics en segundo plano\n", "ds5haptics in the background\n"));
+            }
         }
         return cmdVirtual(opt);
     }
@@ -2631,6 +2937,7 @@ int wmain(int argc, wchar_t** wargv) {
     if (cmd == "config") return cmdConfig();
     if (cmd == "version" || cmd == "--version") { std::printf("ds5haptics %s\n", DS5_VERSION); return 0; }
     if (cmd == "battery" || cmd == "bateria") return cmdBattery(opt);
+    if (cmd == "test-triggers") return cmdTestTriggers(opt, pos.size() > 1 ? pos[1] : "weapon", pos.size() > 2 ? pos[2] : "weapon", pos.size() > 3 ? std::atoi(pos[3].c_str()) : 50);
 
     std::vector<int8_t> pcm;
     if (cmd == "test") {
