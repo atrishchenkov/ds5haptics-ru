@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
+﻿# SPDX-License-Identifier: MPL-2.0
 # Instala ds5haptics y lo que necesita (usbip-win2 y HidHide).
 # Installs ds5haptics and what it needs (usbip-win2 and HidHide).
 #
@@ -115,7 +115,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 $sameDir = (Resolve-Path $root).Path.TrimEnd('\') -ieq (Resolve-Path $dest).Path.TrimEnd('\')
 if (-not $sameDir) {
     Copy-Item $exe -Destination $dest -Force
-    foreach ($extra in 'SettingsLauncher.exe', 'Settings.cmd', 'README.md', 'LICENSE', 'CREDITS.md', 'desinstalar.bat', 'configurar-hidhide.bat', 'perfiles.bat') {
+    foreach ($extra in 'SettingsLauncher.exe', 'README.md', 'LICENSE', 'CREDITS.md', 'desinstalar.bat', 'configurar-hidhide.bat', 'perfiles.bat') {
         $p = Join-Path $root $extra
         if (Test-Path $p) { Copy-Item $p -Destination $dest -Force }
     }

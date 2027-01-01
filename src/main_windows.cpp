@@ -1353,12 +1353,8 @@ static int cmdVirtual(const Options& opt) {
         tcb.settings = [] {
             const std::wstring dir = selfDir();
             const std::wstring exe = dir + L"\\SettingsLauncher.exe";
-            const std::wstring cmd = dir + L"\\Settings.cmd";
-            const bool hasExe = GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES;
-            const std::wstring& target = hasExe ? exe : cmd;
-            const int show = hasExe ? SW_SHOWNORMAL : SW_HIDE;
-            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, dir.c_str(), show)) <= 32) {
-                MessageBoxW(nullptr, ds5::trw(L"No se pudieron abrir los ajustes. Compruebe que Settings.cmd esté junto a ds5haptics.exe.", L"Could not open settings. Make sure Settings.cmd is next to ds5haptics.exe."),
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL)) <= 32) {
+                MessageBoxW(nullptr, ds5::trw(L"No se pudieron abrir los ajustes. Compruebe que SettingsLauncher.exe esté junto a ds5haptics.exe.", L"Could not open settings. Make sure SettingsLauncher.exe is next to ds5haptics.exe."),
                             L"ds5haptics", MB_OK | MB_ICONERROR);
             }
         };

@@ -65,7 +65,7 @@ jobs:
           $dir = "dist/ds5haptics"
           New-Item -ItemType Directory -Force "$dir/scripts" | Out-Null
           Copy-Item build/Release/ds5haptics.exe $dir
-          Copy-Item SettingsLauncher.exe, Settings.cmd $dir
+          Copy-Item SettingsLauncher.exe $dir
           Copy-Item instalar.bat, desinstalar.bat, configurar-hidhide.bat, perfiles.bat, README.md, LICENSE, CREDITS.md $dir
           Copy-Item scripts/instalar.ps1 "$dir/scripts"
           Compress-Archive -Path $dir -DestinationPath "dist/$name.zip"

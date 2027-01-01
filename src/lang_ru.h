@@ -285,7 +285,7 @@ inline const PairW* tableW(size_t& n) {
         {L"(no name)", L"(без имени)"},
         {L"Battery", L"Заряд"},
         {L"Controller", L"Геймпад"},
-        {L"Could not open settings. Make sure Settings.cmd is next to ds5haptics.exe.", L"Не удалось открыть настройки. Проверьте, что файл Settings.cmd находится рядом с ds5haptics.exe."},
+        {L"Could not open settings. Make sure SettingsLauncher.exe is next to ds5haptics.exe.", L"Не удалось открыть настройки. Проверьте, что файл SettingsLauncher.exe находится рядом с ds5haptics.exe."},
         {L"DualSense over Bluetooth with haptics", L"DualSense по Bluetooth с вибрацией"},
         {L"Exit", L"Выход"},
         {L"Game", L"Игра"},
